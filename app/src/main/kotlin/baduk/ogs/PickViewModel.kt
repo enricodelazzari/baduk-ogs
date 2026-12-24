@@ -126,7 +126,8 @@ class PickViewModel(application: Application, private val savedState: SavedState
     /** Loads the next page, unless the last attempt failed: then only [retry] does. */
     fun loadMore() {
         val player = player ?: return
-        if (loading != null || !hasMore || listError != null) return
+        // A very quick answer can come even before the job is stored: then it is already finished.
+        if (loading?.isActive == true || !hasMore || listError != null) return
         loading = viewModelScope.launch {
             try {
                 val page = request { ogs.games(player, pages + 1) }

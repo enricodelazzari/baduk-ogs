@@ -257,7 +257,10 @@ class ScreenTest {
 
         site.page(7, 3, false, gameJson(149, "Third"))
         rule.onNodeWithText("Retry").performClick()
-        waitFor("Third")
+        rule.waitUntil(5_000) { site.requests.size == 4 }
+        rule.waitUntil(5_000) { rule.onAllNodesWithText("Retry").fetchSemanticsNodes().isEmpty() }
+        // It may be just under the screen.
+        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Third"))
         rule.onAllNodesWithText("First 49").fetchSemanticsNodes().let { assertEquals(1, it.size) }
         assertEquals(4, site.requests.size)
     }
