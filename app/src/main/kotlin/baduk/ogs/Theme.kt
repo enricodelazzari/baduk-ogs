@@ -15,7 +15,10 @@ import androidx.compose.ui.unit.sp
 
 // The look of Baduk: keep it the same as its Theme.kt.
 
-private val BlackStone = Color(0xFF15171A)
+val BlackStone = Color(0xFF15171A)
+val WhiteStone = Color(0xFFFDFDFB)
+val WhiteStoneEdge = Color(0xFF4A3B1C)
+val BoardLine = Color(0xFF5A4318)
 val Vermilion = Color(0xFFB8321A)
 val Green = Color(0xFF16803A)
 
@@ -104,6 +107,8 @@ private val BadukTypography = Typography().run {
         labelSmall = labelSmall.zenKaku(FontWeight.Bold),
     )
 }
+
+val wood: Color @Composable get() = Color(if (isSystemInDarkTheme()) 0xFFCDA04E else 0xFFE2B65E)
 
 @Composable
 fun AppTheme(content: @Composable () -> Unit) = MaterialTheme(

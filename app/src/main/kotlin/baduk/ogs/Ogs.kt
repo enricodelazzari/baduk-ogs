@@ -36,10 +36,17 @@ enum class Problem(@param:StringRes val message: Int) {
     NO_CONNECTION(R.string.no_connection),
     BAD_ANSWER(R.string.bad_answer),
     TOO_MANY_REQUESTS(R.string.too_many_requests),
+
+    /** Something was sent, but it is not known whether it was received. */
+    NO_ANSWER(R.string.no_answer),
+    REFUSED(R.string.move_refused),
+    NOT_RECEIVED(R.string.move_not_received),
+    SIGN_IN_FAILED(R.string.sign_in_failed),
+    SIGNED_OUT(R.string.signed_out),
 }
 
-/** The [details] are technical, and not translated. */
-class OgsException(val problem: Problem, val details: String? = null) : IOException(details ?: problem.name)
+/** The [details] are technical, and not translated; [code] is what the site answered, or 0. */
+class OgsException(val problem: Problem, val details: String? = null, val code: Int = 0) : IOException(details ?: problem.name)
 
 /** The few things this app asks to online-go.com, all public. [get] returns what is at an address. */
 class Ogs(private val get: (String) -> ByteArray = ::httpGet) {
@@ -78,7 +85,7 @@ class Ogs(private val get: (String) -> ByteArray = ::httpGet) {
 }
 
 /** The games to be left out are null: those not finished, not square, or in which the player is not one of the two. */
-private fun parseGame(json: JSONObject, playerId: Long): Game? {
+fun parseGame(json: JSONObject, playerId: Long): Game? {
     val players = json.optJSONObject("players") ?: return null
     val black = players.optJSONObject("black") ?: return null
     val white = players.optJSONObject("white") ?: return null
@@ -109,37 +116,67 @@ private fun parseGame(json: JSONObject, playerId: Long): Game? {
 }
 
 /** Unlike optString, which writes a missing value as "null". */
-private fun JSONObject.text(name: String): String = if (isNull(name)) "" else optString(name).trim()
+fun JSONObject.text(name: String): String = if (isNull(name)) "" else optString(name).trim()
 
-private fun JSONObject.objects(name: String): List<JSONObject> = parsing {
+fun JSONObject.objects(name: String): List<JSONObject> = parsing {
     val array = getJSONArray(name)
     (0 until array.length()).mapNotNull(array::optJSONObject)
 }
 
-private fun <T> parsing(parse: () -> T): T = try {
+fun <T> parsing(parse: () -> T): T = try {
     parse()
 } catch (e: JSONException) {
     throw OgsException(Problem.BAD_ANSWER, e.message)
 }
 
 /** Says the name of the app to the site, but nothing about the user. */
-fun httpGet(url: String): ByteArray {
+fun httpGet(url: String): ByteArray = httpSend(Request("GET", url))
+
+/** The [body] is of the given [type]; the [token] says who the user is. */
+class Request(val method: String, val url: String, val token: String? = null, val type: String? = null, val body: String? = null)
+
+/** Never asks twice, and never sends a token or a body to another address. */
+fun httpSend(request: Request): ByteArray {
+    val isPublic = request.token == null && request.body == null
+    var isSent = false
     try {
-        val connection = URL(url).openConnection() as HttpURLConnection
+        val connection = URL(request.url).openConnection() as HttpURLConnection
+        connection.requestMethod = request.method
         connection.connectTimeout = TIMEOUT_MILLIS
         connection.readTimeout = TIMEOUT_MILLIS
+        connection.instanceFollowRedirects = isPublic
         connection.setRequestProperty("User-Agent", "Baduk-OGS/${BuildConfig.VERSION_NAME}")
+        request.token?.let { connection.setRequestProperty("Authorization", "Bearer $it") }
+        request.body?.toByteArray()?.let { body ->
+            connection.setRequestProperty("Content-Type", request.type)
+            connection.doOutput = true
+            // With a known length Android does not send it again by itself when the connection falls.
+            connection.setFixedLengthStreamingMode(body.size)
+            connection.connect()
+            isSent = true
+            connection.outputStream.use { it.write(body) }
+        }
         val code = connection.responseCode
-        if (code != HttpURLConnection.HTTP_OK) {
+        if (code !in 200..299) {
+            val reason = if (isPublic) null else reasonOf(connection)
             connection.disconnect()
-            throw OgsException(if (code == 429) Problem.TOO_MANY_REQUESTS else Problem.BAD_ANSWER, "HTTP $code")
+            val problem = if (code == 429) Problem.TOO_MANY_REQUESTS else Problem.BAD_ANSWER
+            throw OgsException(problem, listOfNotNull("HTTP $code", reason).joinToString(" · "), code)
         }
         return connection.inputStream.use(::readAll)
     } catch (e: OgsException) {
         throw e
     } catch (e: IOException) {
-        throw OgsException(Problem.NO_CONNECTION, e.message)
+        throw OgsException(if (isSent) Problem.NO_ANSWER else Problem.NO_CONNECTION, e.message)
     }
+}
+
+/** Why the site refused a request, in its own words. */
+private fun reasonOf(connection: HttpURLConnection): String? = try {
+    val json = JSONObject(connection.errorStream.use(::readAll).decodeToString())
+    json.text("error").ifEmpty { json.text("detail") }.take(200).ifEmpty { null }
+} catch (_: Exception) {
+    null
 }
 
 private fun readAll(input: InputStream): ByteArray {
@@ -153,6 +190,7 @@ private fun readAll(input: InputStream): ByteArray {
     }
 }
 
-private const val API = "https://online-go.com/api/v1"
+const val SITE = "https://online-go.com"
+private const val API = "$SITE/api/v1"
 private const val TIMEOUT_MILLIS = 20_000
 const val MAX_BYTES = 2 * 1024 * 1024

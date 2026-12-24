@@ -2,10 +2,10 @@ package baduk.ogs
 
 import android.content.res.Resources
 import androidx.activity.compose.BackHandler
+import androidx.annotation.StringRes
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -142,13 +142,7 @@ private fun ListEnd(model: PickViewModel) {
     when {
         error != null -> Column(Modifier.padding(16.dp), Arrangement.spacedBy(14.dp)) {
             ErrorBand(error)
-            val color = MaterialTheme.colorScheme.onSurface
-            OutlinedButton(
-                model::retry,
-                Modifier.fillMaxWidth().heightIn(min = 56.dp),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = color),
-                border = BorderStroke(2.dp, color),
-            ) { Text(stringResource(R.string.retry)) }
+            OutlineButton(R.string.retry, Modifier.fillMaxWidth(), onClick = model::retry)
         }
         model.hasMore -> {
             // Again after each page: it could have no games to show.
@@ -201,16 +195,15 @@ private fun GameRow(game: Game, isInBaduk: Boolean, isChosen: Boolean, isEnabled
 
 /** The color of the user, on a piece of board, so that a black stone is seen on a dark screen too. */
 @Composable
-private fun StoneMark(isBlack: Boolean) {
-    val description = stringResource(if (isBlack) R.string.played_black else R.string.played_white)
+fun StoneMark(isBlack: Boolean, description: String = stringResource(if (isBlack) R.string.played_black else R.string.played_white)) {
     Box(
         Modifier
             .semantics { contentDescription = description }
-            .background(Color(if (isSystemInDarkTheme()) 0xFFCDA04E else 0xFFE2B65E), RoundedCornerShape(4.dp))
+            .background(wood, RoundedCornerShape(4.dp))
             .padding(3.dp)
             .size(18.dp)
-            .background(Color(if (isBlack) 0xFF15171A else 0xFFFDFDFB), CircleShape)
-            .border(1.dp, Color(if (isBlack) 0xFF15171A else 0xFF4A3B1C), CircleShape),
+            .background(if (isBlack) BlackStone else WhiteStone, CircleShape)
+            .border(1.dp, if (isBlack) BlackStone else WhiteStoneEdge, CircleShape),
     )
 }
 
@@ -241,7 +234,7 @@ private fun ImportBar(model: PickViewModel) = Column {
 }
 
 @Composable
-private fun ErrorBand(error: Failure) = Row(
+fun ErrorBand(error: Failure) = Row(
     Modifier
         .fillMaxWidth()
         .background(Vermilion)
@@ -257,11 +250,26 @@ private fun ErrorBand(error: Failure) = Row(
     }
 }
 
+@Composable
+fun OutlineButton(@StringRes text: Int, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+    val color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f)
+    OutlinedButton(
+        onClick,
+        modifier.heightIn(min = 56.dp),
+        enabled,
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = color, disabledContentColor = color),
+        border = BorderStroke(2.dp, color),
+    ) { Text(stringResource(text)) }
+}
+
+/** Without [onBack] there is nothing before this screen. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TopBar(title: String, onBack: () -> Unit, actions: @Composable () -> Unit = {}) = TopAppBar(
+fun TopBar(title: String, onBack: (() -> Unit)?, actions: @Composable () -> Unit = {}) = TopAppBar(
     title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-    navigationIcon = { IconButton(onBack) { Icon(painterResource(R.drawable.ic_back), stringResource(R.string.back)) } },
+    navigationIcon = {
+        if (onBack != null) IconButton(onBack) { Icon(painterResource(R.drawable.ic_back), stringResource(R.string.back)) }
+    },
     actions = { actions() },
 )
 

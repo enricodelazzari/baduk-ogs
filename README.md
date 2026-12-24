@@ -4,7 +4,8 @@
 > This app is still in development and is not ready for use.
 
 The plugin that lets [Baduk](https://github.com/enricodelazzari/baduk-client) import the finished
-public games of a player of [online-go.com](https://online-go.com) (OGS). It needs no password.
+public games of a player of [online-go.com](https://online-go.com) (OGS). By itself, it plays the
+correspondence games of who signs in to OGS.
 
 It is unofficial: it is not affiliated with OGS, nor approved by it.
 
@@ -15,7 +16,26 @@ It is unofficial: it is not affiliated with OGS, nor approved by it.
 3. The first time, write the OGS username. Then choose the games and tap "Import".
 
 Only finished games are listed: the rules of OGS forbid computer help in the others, and Baduk can
-analyze the games it imports.
+analyze the games it imports. This needs no password.
+
+To play, open Baduk OGS by its icon and tap "Sign in with OGS". The correspondence games in progress
+are listed, first those where it is your turn. In a game, touch a point and then "Play here": a move
+cannot be taken back.
+
+Not here: live games and rengo; resigning, chat, undo and the count at the end, for which a button
+opens the game on online-go.com. There is no analysis, and games in progress are never given to Baduk.
+
+## Signing in to OGS
+
+The app signs in with OAuth 2 (authorization code with PKCE), and OGS must know it. Its owner registers
+it once on <https://online-go.com/oauth2/applications/>:
+
+- client type: Public;
+- authorization grant type: Authorization code;
+- redirect URI: `gobo://baduk-ogs/callback`.
+
+The client id goes in `gradle.properties`, as `ogsClientId`. It is not a secret, and the client secret
+is not used. Without the id the app can be built, but not sign in.
 
 ## How Baduk uses it
 
@@ -52,9 +72,15 @@ the APK is marked `-test`, and later versions cannot update it.
 
 ## Privacy
 
-The app collects nothing. It only connects to online-go.com, and only sends it the username you
-write and the numbers of the player and of the games to read. The username stays on the phone, to
-not ask for it again.
+The app collects nothing. It only connects to online-go.com.
+
+To import, it only sends the username you write and the numbers of the player and of the games to read.
+The username stays on the phone, to not ask for it again.
+
+To play, you sign in on the website of OGS, in the browser: the app never sees the password. It receives
+two tokens, which let it act for you; it keeps them on the phone, encrypted with a key of the Android
+Keystore, and sends them only to online-go.com, together with the moves you play. "Sign out" deletes
+them from the phone and asks OGS to revoke them.
 
 OGS is a free service: the app sends one request at a time and never insists after an error.
 
