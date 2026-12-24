@@ -1,11 +1,17 @@
 package baduk.ogs
 
+import android.Manifest
+import android.content.Intent
 import android.content.res.Resources
 import android.icu.text.MeasureFormat
 import android.icu.util.Measure
 import android.icu.util.MeasureUnit
 import android.net.Uri
+import android.os.Build
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -23,6 +29,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -33,6 +40,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -43,10 +51,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -121,9 +131,52 @@ private fun GamesScreen(model: AccountViewModel, links: @Composable () -> Unit) 
                 item { Loading() }
             }
             item {
+                WatchSwitch(model)
+                HorizontalDivider()
                 links()
                 HorizontalDivider()
                 OutlineButton(R.string.sign_out, Modifier.fillMaxWidth().padding(16.dp), onClick = model::signOut)
+            }
+        }
+    }
+}
+
+@Composable
+private fun WatchSwitch(model: AccountViewModel) = Column {
+    val context = LocalContext.current
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { model.watchTurns(true) }
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .toggleable(model.isWatching, role = Role.Switch) { isWanted ->
+                // Android asks the user only if they have not decided yet.
+                if (isWanted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    model.watchTurns(isWanted)
+                }
+            }
+            .padding(16.dp, 14.dp),
+        Arrangement.spacedBy(14.dp),
+        Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(R.string.tell_me), style = MaterialTheme.typography.titleMedium)
+            Text(
+                stringResource(R.string.tell_me_details),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        }
+        Switch(model.isWatching, onCheckedChange = null)
+    }
+    if (model.isWatchBlocked) {
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp), Arrangement.spacedBy(10.dp)) {
+            Text(stringResource(R.string.notifications_blocked))
+            OutlineButton(R.string.open_settings, Modifier.fillMaxWidth()) {
+                context.startActivity(
+                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName),
+                )
             }
         }
     }

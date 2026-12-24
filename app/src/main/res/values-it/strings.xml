@@ -82,6 +82,13 @@
     <string name="rules_japanese">Regole giapponesi</string>
     <string name="rules_korean">Regole coreane</string>
     <string name="rules_other">Regole %1$s</string>
+    <string name="tell_me">Avvisami quando tocca a me</string>
+    <string name="tell_me_details">Controlla circa ogni mezz\'ora, e il telefono può ritardarlo: non è adatto alle partite dal vivo.</string>
+    <string name="notifications_blocked">Le notifiche di questa app sono bloccate nelle impostazioni del telefono.</string>
+    <string name="open_settings">Apri le impostazioni</string>
+    <string name="turn_against">Tocca a te contro %1$s</string>
+    <string name="turn_in_games">Tocca a te in %1$d partite</string>
+    <string name="turns_stopped">Gli avvisi dei tuoi turni si sono fermati</string>
     <plurals name="import_games">
         <item quantity="one">Importa %1$d partita</item>
         <item quantity="many">Importa %1$d di partite</item>

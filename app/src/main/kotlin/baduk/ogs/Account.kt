@@ -2,7 +2,6 @@ package baduk.ogs
 
 import android.app.Activity
 import android.content.Context
-import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.security.keystore.KeyGenParameterSpec
@@ -122,13 +121,13 @@ class Account(context: Context) {
     /** Forgets the tokens at once; returns what tells the site to forget them too. */
     fun signOut(): () -> Unit {
         val session = synchronized(storing) { load("session").also { settings.edit(commit = true) { clear() } } }
-        return {
+        fun revoke() {
+            if (session == null) return
             // With this token OGS also forgets the other one.
-            if (session != null) {
-                val body = form("token" to session.text("refresh"), "client_id" to clientId)
-                send(Request("POST", "$SITE/oauth2/revoke_token/", type = FORM, body = body))
-            }
+            val body = form("token" to session.text("refresh"), "client_id" to clientId)
+            val _ = send(Request("POST", "$SITE/oauth2/revoke_token/", type = FORM, body = body))
         }
+        return ::revoke
     }
 
     // What the user can do
@@ -276,12 +275,7 @@ class SignInActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val answer = intent.data
-        if (answer != null && Account(this).receive(answer)) {
-            startActivity(
-                Intent(this, MainActivity::class.java).setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
-            )
-        }
+        if (answer != null && Account(this).receive(answer)) startActivity(openMain(this))
         finish()
     }
 }

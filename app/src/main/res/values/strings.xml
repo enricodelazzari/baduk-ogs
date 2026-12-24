@@ -83,6 +83,13 @@
     <string name="rules_japanese">Japanese rules</string>
     <string name="rules_korean">Korean rules</string>
     <string name="rules_other">%1$s rules</string>
+    <string name="tell_me">Tell me when it is my turn</string>
+    <string name="tell_me_details">It checks about every half hour, and the phone can delay it: it is not for live games.</string>
+    <string name="notifications_blocked">The notifications of this app are blocked in the settings of the phone.</string>
+    <string name="open_settings">Open the settings</string>
+    <string name="turn_against">Your turn against %1$s</string>
+    <string name="turn_in_games">Your turn in %1$d games</string>
+    <string name="turns_stopped">You are no longer told when it is your turn</string>
     <plurals name="import_games">
         <item quantity="one">Import %1$d game</item>
         <item quantity="other">Import %1$d games</item>

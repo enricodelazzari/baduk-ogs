@@ -82,6 +82,13 @@
     <string name="rules_japanese">日本ルール</string>
     <string name="rules_korean">韓国ルール</string>
     <string name="rules_other">%1$sルール</string>
+    <string name="tell_me">自分の手番になったら通知する</string>
+    <string name="tell_me_details">約30分ごとに確認しますが、端末の都合で遅れることがあります。リアルタイムの対局には向きません。</string>
+    <string name="notifications_blocked">端末の設定で、このアプリの通知がブロックされています。</string>
+    <string name="open_settings">設定を開く</string>
+    <string name="turn_against">%1$sさんとの対局であなたの手番です</string>
+    <string name="turn_in_games">%1$d局であなたの手番です</string>
+    <string name="turns_stopped">手番の通知は停止しました</string>
     <plurals name="import_games">
         <item quantity="other">%1$d局を取り込む</item>
     </plurals>

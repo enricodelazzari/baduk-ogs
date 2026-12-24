@@ -82,6 +82,13 @@
     <string name="rules_japanese">Règles japonaises</string>
     <string name="rules_korean">Règles coréennes</string>
     <string name="rules_other">Règles %1$s</string>
+    <string name="tell_me">M\'avertir quand c\'est à moi de jouer</string>
+    <string name="tell_me_details">Vérifie environ toutes les demi-heures, et le téléphone peut retarder l\'avis : ne convient pas aux parties en direct.</string>
+    <string name="notifications_blocked">Les notifications de cette application sont bloquées dans les paramètres du téléphone.</string>
+    <string name="open_settings">Ouvrir les paramètres</string>
+    <string name="turn_against">À vous de jouer contre %1$s</string>
+    <string name="turn_in_games">À vous de jouer dans %1$d parties</string>
+    <string name="turns_stopped">Vous n\'êtes plus averti quand c\'est à vous de jouer</string>
     <plurals name="import_games">
         <item quantity="one">Importer %1$d partie</item>
         <item quantity="many">Importer %1$d de parties</item>

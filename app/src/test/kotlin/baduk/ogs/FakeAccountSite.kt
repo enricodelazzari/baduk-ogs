@@ -17,7 +17,7 @@ class FakeAccountSite {
         val opponent: String,
         val isBlack: Boolean = true,
         val size: Int = 9,
-        val hoursLeft: Long = 50,
+        var hoursLeft: Long = 50,
         val moves: MutableList<Point?> = mutableListOf(),
         var phase: String = "play",
         var isPaused: Boolean = false,

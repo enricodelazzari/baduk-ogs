@@ -82,6 +82,13 @@
     <string name="rules_japanese">日本规则</string>
     <string name="rules_korean">韩国规则</string>
     <string name="rules_other">%1$s规则</string>
+    <string name="tell_me">轮到我时通知我</string>
+    <string name="tell_me_details">大约每半小时检查一次，手机可能会延迟，因此不适合实时对局。</string>
+    <string name="notifications_blocked">手机设置中已屏蔽此应用的通知。</string>
+    <string name="open_settings">打开设置</string>
+    <string name="turn_against">与%1$s的对局轮到你了</string>
+    <string name="turn_in_games">有%1$d局轮到你了</string>
+    <string name="turns_stopped">轮次通知已停止</string>
     <plurals name="import_games">
         <item quantity="other">导入%1$d局</item>
     </plurals>

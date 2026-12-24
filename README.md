@@ -22,6 +22,11 @@ To play, open Baduk OGS by its icon and tap "Sign in with OGS". The corresponden
 are listed, first those where it is your turn. In a game, touch a point and then "Play here": a move
 cannot be taken back.
 
+"Tell me when it is my turn", under the list, sends a notification when an opponent has moved. It is off
+until you turn it on. The app then looks about every half hour, and the phone can delay it, for example
+to save the battery: it is not for live games. Each turn is told once. If you play on the website, the
+app can take up to three hours to notice that the turn is no longer yours, and tells the next one after that.
+
 Not here: live games and rengo; resigning, chat, undo and the count at the end, for which a button
 opens the game on online-go.com. There is no analysis, and games in progress are never given to Baduk.
 
@@ -81,6 +86,11 @@ To play, you sign in on the website of OGS, in the browser: the app never sees t
 two tokens, which let it act for you; it keeps them on the phone, encrypted with a key of the Android
 Keystore, and sends them only to online-go.com, together with the moves you play. "Sign out" deletes
 them from the phone and asks OGS to revoke them.
+
+If you want to be told when it is your turn, about every half hour the app asks OGS for your games in
+progress, also while it is closed. To not tell the same turn twice it keeps on the phone, for each game,
+its number, how many moves it has, the time left and the name of the opponent, until you turn this off or
+sign out. The name is also in the notification, on the lock screen too. No other service is involved.
 
 OGS is a free service: the app sends one request at a time and never insists after an error.
 

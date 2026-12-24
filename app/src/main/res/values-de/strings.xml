@@ -82,6 +82,13 @@
     <string name="rules_japanese">Japanische Regeln</string>
     <string name="rules_korean">Koreanische Regeln</string>
     <string name="rules_other">%1$s-Regeln</string>
+    <string name="tell_me">Benachrichtigen, wenn ich am Zug bin</string>
+    <string name="tell_me_details">Prüft etwa jede halbe Stunde, und das Telefon kann es verzögern: nicht für Live-Partien geeignet.</string>
+    <string name="notifications_blocked">Die Benachrichtigungen dieser App sind in den Einstellungen des Telefons blockiert.</string>
+    <string name="open_settings">Einstellungen öffnen</string>
+    <string name="turn_against">Du bist am Zug gegen %1$s</string>
+    <string name="turn_in_games">Du bist in %1$d Partien am Zug</string>
+    <string name="turns_stopped">Du wirst nicht mehr benachrichtigt, wenn du am Zug bist</string>
     <plurals name="import_games">
         <item quantity="one">%1$d Partie importieren</item>
         <item quantity="other">%1$d Partien importieren</item>

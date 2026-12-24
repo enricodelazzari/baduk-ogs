@@ -82,6 +82,13 @@
     <string name="rules_japanese">일본 규칙</string>
     <string name="rules_korean">한국 규칙</string>
     <string name="rules_other">%1$s 규칙</string>
+    <string name="tell_me">내 차례가 되면 알림</string>
+    <string name="tell_me_details">약 30분마다 확인하며 휴대전화 사정에 따라 늦어질 수 있으므로 실시간 대국에는 맞지 않습니다.</string>
+    <string name="notifications_blocked">휴대전화 설정에서 이 앱의 알림이 차단되어 있습니다.</string>
+    <string name="open_settings">설정 열기</string>
+    <string name="turn_against">%1$s 님과의 대국에서 내 차례입니다</string>
+    <string name="turn_in_games">%1$d개 대국에서 내 차례입니다</string>
+    <string name="turns_stopped">내 차례 알림이 중지되었습니다</string>
     <plurals name="import_games">
         <item quantity="other">%1$d국 가져오기</item>
     </plurals>

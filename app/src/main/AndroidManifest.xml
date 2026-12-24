@@ -4,6 +4,11 @@
     <!-- Only to connect to online-go.com. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- To tell the user, if they want, when it is their turn. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
     <!-- To open Baduk. -->
     <queries>
         <package android:name="io.github.enricodelazzari.baduk" />
@@ -46,6 +51,11 @@
                     android:scheme="gobo" />
             </intent-filter>
         </activity>
+
+        <service
+            android:name=".TurnJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
 
         <provider
             android:name=".SgfProvider"

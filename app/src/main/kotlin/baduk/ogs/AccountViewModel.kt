@@ -19,6 +19,7 @@ import kotlinx.coroutines.withContext
 class AccountViewModel(application: Application, private val savedState: SavedStateHandle) : AndroidViewModel(application) {
 
     private val account = Account(application)
+    private val watch = TurnWatch(application)
 
     var isSignedIn by mutableStateOf(account.isSignedIn)
         private set
@@ -66,21 +67,64 @@ class AccountViewModel(application: Application, private val savedState: SavedSt
 
     val canPlay get() = !isSending && !isOld && player?.let { game?.isTurnOf(it.id) } == true
 
+    /** Whether the user wants to be told when it is their turn. */
+    var isWatching by mutableStateOf(watch.isOn)
+        private set
+
+    /** Whether the settings of the phone do not let the app tell them. */
+    var isWatchBlocked by mutableStateOf(false)
+        private set
+
     private var isOnScreen = false
 
     /** Each time the app comes back on screen; a rotation does not count. */
     fun resume() {
-        if (account.hasAnswer) load { finishSignIn() } else if (isSignedIn && !isOnScreen) reload()
+        val isBack = !isOnScreen
         isOnScreen = true
+        if (account.hasAnswer) load { finishSignIn() } else if (isSignedIn && isBack) reload()
+        updateWatch()
+        // Or, if the user refused it just now, still until it is allowed.
+        isWatchBlocked = watch.isBlocked && (isWatching || isWatchBlocked)
     }
 
     fun leave() {
+        isOnScreen = false
+        updateWatch()
+    }
+
+    private fun updateWatch() {
+        isListOpen = isOnScreen && isSignedIn && openId == null
+        watch.schedule(isSignedIn)
+    }
+
+    /** After asking the permission, if Android needs it. */
+    fun watchTurns(isWanted: Boolean) {
+        isWatchBlocked = isWanted && watch.isBlocked
+        isWatching = isWanted && !isWatchBlocked
+        if (isWatching) {
+            watch.turnOn()
+            tellSeen(games ?: return, isAll = true)
+        } else {
+            watch.turnOff()
+        }
+    }
+
+    private fun tellSeen(games: List<OpenGame>, isAll: Boolean) {
+        if (isOnScreen) player?.let { watch.seen(games, it, isAll) }
+    }
+
+    /** Opens the game with this number, or the list if it is 0. */
+    fun openFromNotification(id: Long) {
+        if (!isSignedIn) return
+        show(id.takeIf { it > 0 })
+        // To read it again.
         isOnScreen = false
     }
 
     private suspend fun finishSignIn() {
         withContext(Dispatchers.IO) { account.finishSignIn() }
         isSignedIn = account.isSignedIn
+        updateWatch()
         if (isSignedIn) loadGames()
     }
 
@@ -98,6 +142,7 @@ class AccountViewModel(application: Application, private val savedState: SavedSt
 
     fun signOut() {
         val revoke = account.signOut()
+        watchTurns(false)
         forget()
         viewModelScope.launch(Dispatchers.IO) {
             try {
@@ -163,6 +208,7 @@ class AccountViewModel(application: Application, private val savedState: SavedSt
         }
         now = System.currentTimeMillis()
         games = sorted(found, me)
+        tellSeen(found, isAll = true)
         strange?.let { throw it }
     }
 
@@ -176,6 +222,7 @@ class AccountViewModel(application: Application, private val savedState: SavedSt
         val read = withContext(Dispatchers.IO) { account.game(id, me, withBoard = true) }
         now = System.currentTimeMillis()
         games = games?.let { games -> sorted(games.filter { it.id != id } + read, me) }
+        tellSeen(listOf(read), isAll = false)
         if (openId != id) return read
         // The user may be looking at the earlier moves, or have chosen a point, when the app comes back on screen.
         if (read.moves != game?.moves) {
@@ -208,6 +255,7 @@ class AccountViewModel(application: Application, private val savedState: SavedSt
         game = null
         chosen = null
         isOld = false
+        updateWatch()
     }
 
     fun showPosition(index: Int) {

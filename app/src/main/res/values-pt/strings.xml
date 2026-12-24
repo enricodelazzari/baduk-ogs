@@ -82,6 +82,13 @@
     <string name="rules_japanese">Regras japonesas</string>
     <string name="rules_korean">Regras coreanas</string>
     <string name="rules_other">Regras %1$s</string>
+    <string name="tell_me">Avisar quando for minha vez</string>
+    <string name="tell_me_details">Verifica mais ou menos a cada meia hora, e o telefone pode atrasar: não serve para partidas ao vivo.</string>
+    <string name="notifications_blocked">As notificações deste aplicativo estão bloqueadas nas configurações do telefone.</string>
+    <string name="open_settings">Abrir as configurações</string>
+    <string name="turn_against">Sua vez contra %1$s</string>
+    <string name="turn_in_games">Sua vez em %1$d partidas</string>
+    <string name="turns_stopped">Você não recebe mais avisos da sua vez</string>
     <plurals name="import_games">
         <item quantity="one">Importar %1$d partida</item>
         <item quantity="many">Importar %1$d de partidas</item>

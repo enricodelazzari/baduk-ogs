@@ -62,6 +62,7 @@ class MainActivity : ComponentActivity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) window.isNavigationBarContrastEnforced = false
         val inBaduk = intent.getLongArrayExtra("gameIds")?.toSet().orEmpty()
         if (isPicking && savedInstanceState == null) model.forgetOldFiles()
+        if (!isPicking && savedInstanceState == null) openGame(intent)
         setContent {
             AppTheme {
                 Surface(Modifier.fillMaxSize()) {
@@ -91,6 +92,16 @@ class MainActivity : ComponentActivity() {
         startActivity(Intent(Intent.ACTION_VIEW, page).addCategory(Intent.CATEGORY_BROWSABLE))
     } catch (_: ActivityNotFoundException) {
         accountModel.failToOpenBrowser()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (!isPicking) openGame(intent)
+    }
+
+    /** From the notification. */
+    private fun openGame(intent: Intent) {
+        if (intent.hasExtra(GAME_EXTRA)) accountModel.openFromNotification(intent.getLongExtra(GAME_EXTRA, 0))
     }
 
     override fun onResume() {

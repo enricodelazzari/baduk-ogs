@@ -1,0 +1,259 @@
+package baduk.ogs
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.job.JobInfo
+import android.app.job.JobParameters
+import android.app.job.JobScheduler
+import android.app.job.JobService
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import androidx.core.content.edit
+import org.json.JSONObject
+import kotlin.concurrent.thread
+
+private const val CHANNEL = "turns"
+const val TURN_NOTIFICATION = 1
+const val TURN_JOB = 1
+
+/** In the intent of the notification: the game to open, or 0 for the list. */
+const val GAME_EXTRA = "game"
+
+private const val HALF_HOUR = 30 * 60 * 1000L
+private const val THREE_HOURS = 3 * 60 * 60 * 1000L
+private const val ONE_DAY = 24 * 60 * 60 * 1000L
+
+/** While the user looks at the list there is nothing to tell. */
+@Volatile
+var isListOpen = false
+
+/** What is written here changes both from the screen and from the job. */
+private val writing = Any()
+
+/**
+ * Tells the user when it is their turn, if they want. It remembers, for each game in progress:
+ * - "told": the number of moves at the last turn of the user they know of, from a notification or from the screen;
+ * - "isMine": whether it was their turn, and "readAt": when;
+ * - "isShown": whether it is in the notification, with "opponent" and, if there is a limit, "endsAt" for its text.
+ */
+class TurnWatch(private val context: Context) {
+
+    private val settings = context.getSharedPreferences("turns", Context.MODE_PRIVATE)
+    private val notifications = context.getSystemService(NotificationManager::class.java)
+    private val jobs = context.getSystemService(JobScheduler::class.java)
+
+    val isOn get() = settings.getBoolean("isOn", false)
+
+    /** In the settings of the phone: all the notifications, or this kind. */
+    val isBlocked
+        get() = !notifications.areNotificationsEnabled() ||
+            notifications.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE
+
+    fun turnOn() {
+        createChannel()
+        settings.edit(commit = true) { putBoolean("isOn", true) }
+        schedule(isSignedIn = true)
+    }
+
+    /** Also forgets the games. */
+    fun turnOff() {
+        synchronized(writing) { settings.edit(commit = true) { clear() } }
+        schedule(isSignedIn = false)
+        notifications.cancel(TURN_NOTIFICATION)
+    }
+
+    /** Scheduling again would make the half hour start again. */
+    fun schedule(isSignedIn: Boolean) {
+        if (!isOn || !isSignedIn) return jobs.cancel(TURN_JOB)
+        if (jobs.getPendingJob(TURN_JOB) != null) return
+        jobs.schedule(
+            JobInfo.Builder(TURN_JOB, ComponentName(context, TurnJob::class.java))
+                .setPeriodic(HALF_HOUR)
+                .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+                .setPersisted(true)
+                .build(),
+        )
+    }
+
+    /** The user sees these [games] on the screen; [isAll] when they are all those in progress. */
+    fun seen(games: List<OpenGame>, player: Player, isAll: Boolean) {
+        if (!isOn) return
+        synchronized(writing) {
+            val known = load()
+            if (isAll) known.keys.retainAll(games.map { it.id }.toSet())
+            for (game in games) {
+                known[game.id] = entry(game, player, known[game.id]).put("isShown", false)
+                    .apply { if (game.isTurnOf(player.id)) put("told", game.moves.size) }
+            }
+            save(known)
+            show(known, isNew = false)
+        }
+    }
+
+    /** Asks the site and tells what is new. Waits for the answers. */
+    fun check(isStopped: () -> Boolean = { false }) {
+        if (!isOn || isBlocked || isListOpen) return
+        val account = Account(context)
+        val read = mutableListOf<OpenGame>()
+        var inProgress: Set<Long>? = null
+        val player = try {
+            account.me().also { player ->
+                val ids = account.gamesInProgress(player)
+                inProgress = ids.toSet()
+                val known = synchronized(writing) { load() }
+                for (id in ids) {
+                    if (isStopped()) break
+                    if (!isWorthReading(known[id])) continue
+                    try {
+                        read += account.game(id, player, withBoard = false)
+                    } catch (e: OgsException) {
+                        // One game that cannot be read does not hide the others.
+                        if (e.problem == Problem.BAD_ANSWER && e.code < 500) continue
+                        if (e.problem == Problem.SIGNED_OUT) throw e
+                        // The others wait for the next time.
+                        break
+                    }
+                }
+            }
+        } catch (e: OgsException) {
+            if (e.problem == Problem.SIGNED_OUT) askToSignIn()
+            return
+        }
+        synchronized(writing) {
+            // In the meantime the user may have changed their mind, or opened the list.
+            if (!isOn || isListOpen) return
+            val known = load()
+            inProgress?.let(known.keys::retainAll)
+            var isNew = false
+            for (game in read) {
+                val old = known[game.id]
+                val entry = entry(game, player, old)
+                val isMine = game.isTurnOf(player.id)
+                if (!isMine) {
+                    entry.put("isShown", false)
+                } else if (game.moves.size > (old?.optInt("told", -1) ?: -1)) {
+                    entry.put("told", game.moves.size).put("isShown", true)
+                    isNew = true
+                }
+                known[game.id] = entry
+            }
+            save(known)
+            show(known, isNew)
+        }
+    }
+
+    /**
+     * The turn changes by itself only where the opponent has to move. The games in the notification are read to know
+     * if the user played on the site; the others where it is their turn too, for the same reason, but less often.
+     */
+    private fun isWorthReading(known: JSONObject?) = known == null || !known.optBoolean("isMine") || known.optBoolean("isShown") ||
+        System.currentTimeMillis() - known.optLong("readAt") !in 0 until THREE_HOURS
+
+    private fun entry(game: OpenGame, player: Player, old: JSONObject?): JSONObject {
+        val now = System.currentTimeMillis()
+        val left = if (game.isPaused) null else game.timeLeft(game.isBlackToPlay, now)
+        return JSONObject()
+            .put("told", old?.optInt("told", -1) ?: -1)
+            .put("isShown", old?.optBoolean("isShown") ?: false)
+            .put("isMine", game.isTurnOf(player.id))
+            .put("readAt", now)
+            .put("opponent", game.opponentOf(player.id).name)
+            .put("endsAt", left?.let { now + it })
+    }
+
+    /** What the user swiped away, or was lost restarting the phone, is not shown again. */
+    private fun load(): MutableMap<Long, JSONObject> {
+        val json = JSONObject(settings.getString("games", null) ?: "{}")
+        val isThere = notifications.activeNotifications.any { it.id == TURN_NOTIFICATION }
+        return json.keys().asSequence().associateTo(mutableMapOf()) { id ->
+            id.toLong() to json.getJSONObject(id).apply { if (!isThere) put("isShown", false) }
+        }
+    }
+
+    private fun save(known: Map<Long, JSONObject>) =
+        settings.edit(commit = true) { putString("games", JSONObject(known.mapKeys { "${it.key}" }).toString()) }
+
+    /** One notification for all the games; only something new makes a sound. */
+    private fun show(known: Map<Long, JSONObject>, isNew: Boolean) {
+        val shown = known.filterValues { it.optBoolean("isShown") }
+        if (shown.isEmpty()) return notifications.cancel(TURN_NOTIFICATION)
+        val resources = context.resources
+        fun timeLeft(game: JSONObject): String? {
+            val left = game.optLong("endsAt", Long.MAX_VALUE) - System.currentTimeMillis()
+            return if (left < ONE_DAY) resources.duration(left.coerceAtLeast(0)) else null
+        }
+        val single = shown.values.singleOrNull()
+        val title: String
+        val text: String?
+        if (single != null) {
+            title = context.getString(R.string.turn_against, single.text("opponent"))
+            text = timeLeft(single)?.let { context.getString(R.string.time_left, it) }
+        } else {
+            title = context.getString(R.string.turn_in_games, shown.size)
+            text = shown.values.joinToString { game -> game.text("opponent") + timeLeft(game)?.let { " ($it)" }.orEmpty() }
+        }
+        notify(title, text, if (single != null) shown.keys.single() else 0, isNew)
+    }
+
+    private fun askToSignIn() {
+        // Not after signing out, which also turns this off.
+        if (!isOn) return
+        schedule(isSignedIn = false)
+        notify(context.getString(R.string.turns_stopped), context.getString(R.string.signed_out), 0, isNew = true)
+    }
+
+    private fun notify(title: String, text: String?, gameId: Long, isNew: Boolean) {
+        createChannel()
+        val open = openMain(context).putExtra(GAME_EXTRA, gameId)
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val notification = Notification.Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.ic_turn)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setContentIntent(PendingIntent.getActivity(context, 0, open, flags))
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(!isNew)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .build()
+        notifications.notify(TURN_NOTIFICATION, notification)
+    }
+
+    /** If it is already there only its name changes, with the language. */
+    private fun createChannel() = notifications.createNotificationChannel(
+        NotificationChannel(CHANNEL, context.getString(R.string.your_turn), NotificationManager.IMPORTANCE_DEFAULT),
+    )
+}
+
+/** Opens the main screen, or goes back to it, as the icon of the app does. */
+fun openMain(context: Context): Intent =
+    Intent(context, MainActivity::class.java).setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+
+/** Android starts it about every half hour, when there is a network, also after a restart of the phone. */
+class TurnJob : JobService() {
+
+    @Volatile
+    private var isStopped = false
+
+    override fun onStartJob(params: JobParameters): Boolean {
+        isStopped = false
+        thread {
+            try {
+                TurnWatch(this).check { isStopped }
+            } finally {
+                jobFinished(params, false)
+            }
+        }
+        return true
+    }
+
+    /** In any case it starts again at the next period. */
+    override fun onStopJob(params: JobParameters): Boolean {
+        isStopped = true
+        return false
+    }
+}

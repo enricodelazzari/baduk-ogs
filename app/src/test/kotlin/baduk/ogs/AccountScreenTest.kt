@@ -1,10 +1,15 @@
 package baduk.ogs
 
+import android.Manifest
 import android.app.Application
+import android.app.NotificationManager
+import android.app.job.JobScheduler
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
+import android.provider.Settings
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -12,6 +17,8 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasScrollToIndexAction
@@ -29,10 +36,12 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import androidx.test.platform.app.InstrumentationRegistry
 import baduk.ogs.FakeAccountSite.FakeGame
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -63,7 +72,8 @@ class AccountScreenTest {
 
     @Before
     fun prepare() {
-        application.getSharedPreferences("account", Context.MODE_PRIVATE).edit().clear().commit()
+        for (name in listOf("account", "turns")) application.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
+        isListOpen = false
     }
 
     @After
@@ -392,6 +402,123 @@ class AccountScreenTest {
         waitFor("Won by resignation")
         rule.onNodeWithContentDescription("Back").performClick()
         waitFor("No correspondence games in progress")
+    }
+
+    private val notifications = shadowOf(application.getSystemService(NotificationManager::class.java))
+    private val watchJob get() = application.getSystemService(JobScheduler::class.java).getPendingJob(TURN_JOB)
+
+    private fun touchTheSwitch() {
+        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Tell me when it is my turn"))
+        rule.onNodeWithText("Tell me when it is my turn").performClick()
+    }
+
+    /** The user answers to Android. */
+    private fun answerPermission(isGranted: Boolean) {
+        if (isGranted) shadowOf(application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        notifications.setNotificationsEnabled(isGranted)
+        scenario!!.onActivity {
+            val asked = shadowOf(it).lastRequestedPermission
+            assertEquals(listOf(Manifest.permission.POST_NOTIFICATIONS), asked.requestedPermissions.toList())
+            val result = if (isGranted) PackageManager.PERMISSION_GRANTED else PackageManager.PERMISSION_DENIED
+            it.onRequestPermissionsResult(asked.requestCode, asked.requestedPermissions, intArrayOf(result))
+        }
+    }
+
+    @Test
+    fun tellsTheTurnsOnlyIfAskedTo() {
+        site.signIn(application)
+        site.games += FakeGame(1, "Rival")
+        launch()
+        waitFor("Rival")
+        assertNull(watchJob)
+        touchTheSwitch()
+        answerPermission(isGranted = true)
+        rule.onNodeWithText("Tell me when it is my turn").assertIsOn()
+        screenshot("watching")
+        assertNotNull(watchJob)
+
+        // The game is already on the screen, and while the list is open nothing is asked.
+        val count = site.asked().size
+        TurnWatch(application).check()
+        assertEquals(count, site.asked().size)
+        scenario!!.moveToState(Lifecycle.State.CREATED)
+        TurnWatch(application).check()
+        assertEquals(count + 1, site.asked().size)
+        assertEquals(0, notifications.size())
+
+        scenario!!.moveToState(Lifecycle.State.RESUMED)
+        rule.onNodeWithText("Tell me when it is my turn").performClick().assertIsOff()
+        assertNull(watchJob)
+    }
+
+    @Test
+    fun saysWhenThePhoneBlocksTheNotifications() {
+        site.signIn(application)
+        launch()
+        waitFor("No correspondence games in progress")
+        touchTheSwitch()
+        answerPermission(isGranted = false)
+        rule.onNodeWithText("Tell me when it is my turn").assertIsOff()
+        rule.onNodeWithText("The notifications of this app are blocked in the settings of the phone.").assertIsDisplayed()
+        assertNull(watchJob)
+        screenshot("blocked")
+        rule.onNodeWithText("Open the settings").performClick()
+        scenario!!.onActivity { assertEquals(Settings.ACTION_APP_NOTIFICATION_SETTINGS, shadowOf(it).nextStartedActivity.action) }
+
+        // Allowed there, and later blocked again.
+        fun comeBackWith(isEnabled: Boolean) {
+            scenario!!.moveToState(Lifecycle.State.CREATED)
+            notifications.setNotificationsEnabled(isEnabled)
+            scenario!!.moveToState(Lifecycle.State.RESUMED)
+            rule.waitForIdle()
+        }
+        comeBackWith(isEnabled = true)
+        rule.onNodeWithText("Open the settings").assertDoesNotExist()
+        touchTheSwitch()
+        answerPermission(isGranted = true)
+        rule.onNodeWithText("Tell me when it is my turn").assertIsOn()
+        comeBackWith(isEnabled = false)
+        rule.onNodeWithText("Open the settings").assertIsDisplayed()
+    }
+
+    @Test
+    fun signingOutStopsTheNotifications() {
+        site.signIn(application)
+        TurnWatch(application).turnOn()
+        launch()
+        waitFor("No correspondence games in progress")
+        assertNotNull(watchJob)
+        rule.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Sign out"))
+        rule.onNodeWithText("Sign out").performClick()
+        waitFor("Sign in with OGS")
+        assertNull(watchJob)
+        assertFalse(TurnWatch(application).isOn)
+    }
+
+    @Test
+    fun theNotificationOpensTheGame() {
+        site.signIn(application)
+        TurnWatch(application).turnOn()
+        someGames()
+        site.games.removeAll { it.id != 3L }
+        TurnWatch(application).check()
+        val notification = notifications.getNotification(TURN_NOTIFICATION)
+        scenario = ActivityScenario.launch(shadowOf(notification.contentIntent).savedIntent)
+        waitFor("Komi: 6.5")
+        rule.waitUntil(5_000) { notifications.size() == 0 }
+        rule.onNodeWithContentDescription("Back").performClick()
+        waitFor("Sooner")
+
+        // Of several games, the list; also when the app is already open.
+        rule.onNodeWithText("Sooner").performClick()
+        waitFor("Komi: 6.5")
+        scenario!!.moveToState(Lifecycle.State.STARTED)
+        scenario!!.onActivity {
+            InstrumentationRegistry.getInstrumentation().callActivityOnNewIntent(it, openMain(application).putExtra(GAME_EXTRA, 0L))
+        }
+        scenario!!.moveToState(Lifecycle.State.RESUMED)
+        waitFor("Time left: 6 hr, 0 min")
+        rule.onNodeWithText("Komi: 6.5", substring = true).assertDoesNotExist()
     }
 
     private fun bigGame(id: Long, opponent: String) = FakeGame(
