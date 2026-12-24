@@ -1,0 +1,42 @@
+<resources>
+    <string name="home">要导入你的对局，请打开Baduk，进入“棋谱”，然后点击文件夹。</string>
+    <string name="home_no_baduk">此应用需要与Baduk一起使用，但这部手机上没有安装Baduk。</string>
+    <string name="open_baduk">打开Baduk</string>
+    <string name="unofficial">非官方应用，与online-go.com（OGS）无关联。</string>
+    <string name="licenses">许可证</string>
+    <string name="back">返回</string>
+    <string name="username">OGS用户名</string>
+    <string name="username_details">无需密码：只读取公开的已结束对局。</string>
+    <string name="show_games">显示对局</string>
+    <string name="searching">正在搜索…</string>
+    <string name="change_player">更换棋手</string>
+    <string name="no_player">OGS上没有使用这个名字的棋手。</string>
+    <string name="no_connection">无法连接OGS</string>
+    <string name="bad_answer">此应用无法理解OGS的回复。</string>
+    <string name="too_many_requests">OGS收到的请求过多，请稍后再试。</string>
+    <string name="cannot_save">无法保存棋谱</string>
+    <string name="retry">重试</string>
+    <string name="loading">正在加载…</string>
+    <string name="no_games">没有已结束的对局</string>
+    <string name="already_in_baduk">已在Baduk中</string>
+    <string name="played_black">你执黑</string>
+    <string name="played_white">你执白</string>
+    <string name="choose_games">请选择对局</string>
+    <string name="downloading">已下载：%1$d/%2$d局</string>
+    <string name="won">胜</string>
+    <string name="lost">负</string>
+    <string name="won_resignation">中盘胜</string>
+    <string name="lost_resignation">中盘负</string>
+    <string name="won_time">超时胜</string>
+    <string name="lost_time">超时负</string>
+    <string name="won_points">胜%1$s目</string>
+    <string name="lost_points">负%1$s目</string>
+    <string name="won_one_point">胜1目</string>
+    <string name="lost_one_point">负1目</string>
+    <string name="draw">和棋</string>
+    <string name="canceled">已取消</string>
+    <string name="no_result">无结果</string>
+    <plurals name="import_games">
+        <item quantity="other">导入%1$d局</item>
+    </plurals>
+</resources>

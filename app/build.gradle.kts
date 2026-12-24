@@ -1,0 +1,67 @@
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.compose)
+}
+
+// The release workflow sets these; see README.md.
+val releaseVersion: String? = providers.environmentVariable("RELEASE_VERSION").orNull?.ifEmpty { null }
+val releaseCode: String? = providers.environmentVariable("RELEASE_CODE").orNull?.ifEmpty { null }
+val keystore: String? = providers.environmentVariable("ANDROID_KEYSTORE").orNull
+val keystorePassword: String? = providers.environmentVariable("ANDROID_KEYSTORE_PASSWORD").orNull
+
+android {
+    namespace = "baduk.ogs"
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
+
+    defaultConfig {
+        applicationId = "io.github.enricodelazzari.baduk.ogs"
+        minSdk = 26
+        targetSdk = 36
+        versionCode = releaseCode?.toInt() ?: 1
+        versionName = releaseVersion ?: "0.1"
+    }
+
+    signingConfigs {
+        if (keystore != null) {
+            create("release") {
+                storeFile = file(keystore)
+                storePassword = keystorePassword
+                keyAlias = "baduk"
+                keyPassword = keystorePassword
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            // Without the real key the app can still be tried, but not updated.
+            signingConfig = signingConfigs.getByName(if (keystore != null) "release" else "debug")
+        }
+    }
+
+    // Lets the user choose the language in the settings of the phone, from Android 13.
+    androidResources.generateLocaleConfig = true
+
+    buildFeatures {
+        buildConfig = true
+        compose = true
+    }
+
+    testOptions.unitTests.isIncludeAndroidResources = true
+}
+
+dependencies {
+    implementation(platform(libs.compose.bom))
+    implementation(libs.compose.material3)
+    implementation(libs.activity.compose)
+
+    debugImplementation(libs.compose.ui.test.manifest)
+    testImplementation(platform(libs.compose.bom))
+    testImplementation(libs.compose.ui.test.junit4)
+    testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+}

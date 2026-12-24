@@ -1,0 +1,44 @@
+<resources>
+    <string name="home">Para importar tus partidas, abre Baduk, luego «Partidas», y toca la carpeta.</string>
+    <string name="home_no_baduk">Esta aplicación solo funciona junto con Baduk, que no está instalado en este teléfono.</string>
+    <string name="open_baduk">Abrir Baduk</string>
+    <string name="unofficial">Aplicación no oficial, no afiliada a online-go.com (OGS).</string>
+    <string name="licenses">Licencias</string>
+    <string name="back">Atrás</string>
+    <string name="username">Nombre de usuario de OGS</string>
+    <string name="username_details">No hace falta contraseña: solo se leen las partidas públicas y terminadas.</string>
+    <string name="show_games">Mostrar las partidas</string>
+    <string name="searching">Buscando…</string>
+    <string name="change_player">Cambiar de jugador</string>
+    <string name="no_player">No hay ningún jugador con este nombre en OGS.</string>
+    <string name="no_connection">Sin conexión con OGS</string>
+    <string name="bad_answer">OGS ha enviado una respuesta que esta aplicación no entiende.</string>
+    <string name="too_many_requests">OGS está recibiendo demasiadas peticiones. Inténtalo más tarde.</string>
+    <string name="cannot_save">No se han podido guardar las partidas</string>
+    <string name="retry">Reintentar</string>
+    <string name="loading">Cargando…</string>
+    <string name="no_games">Ninguna partida terminada</string>
+    <string name="already_in_baduk">Ya está en Baduk</string>
+    <string name="played_black">Jugabas con Negro</string>
+    <string name="played_white">Jugabas con Blanco</string>
+    <string name="choose_games">Elige las partidas</string>
+    <string name="downloading">Partidas descargadas: %1$d de %2$d</string>
+    <string name="won">Ganada</string>
+    <string name="lost">Perdida</string>
+    <string name="won_resignation">Ganada por abandono</string>
+    <string name="lost_resignation">Perdida por abandono</string>
+    <string name="won_time">Ganada por tiempo</string>
+    <string name="lost_time">Perdida por tiempo</string>
+    <string name="won_points">Ganada por %1$s puntos</string>
+    <string name="lost_points">Perdida por %1$s puntos</string>
+    <string name="won_one_point">Ganada por 1 punto</string>
+    <string name="lost_one_point">Perdida por 1 punto</string>
+    <string name="draw">Empate</string>
+    <string name="canceled">Cancelada</string>
+    <string name="no_result">Sin resultado</string>
+    <plurals name="import_games">
+        <item quantity="one">Importar %1$d partida</item>
+        <item quantity="many">Importar %1$d de partidas</item>
+        <item quantity="other">Importar %1$d partidas</item>
+    </plurals>
+</resources>

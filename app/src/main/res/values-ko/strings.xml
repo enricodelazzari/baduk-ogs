@@ -1,0 +1,42 @@
+<resources>
+    <string name="home">기보를 가져오려면 Baduk을 열고 “기보”로 이동한 다음 폴더를 누르세요.</string>
+    <string name="home_no_baduk">이 앱은 Baduk과 함께 사용해야 하지만, 이 휴대전화에는 Baduk이 설치되어 있지 않습니다.</string>
+    <string name="open_baduk">Baduk 열기</string>
+    <string name="unofficial">online-go.com(OGS)과 관련이 없는 비공식 앱입니다.</string>
+    <string name="licenses">라이선스</string>
+    <string name="back">뒤로</string>
+    <string name="username">OGS 사용자 이름</string>
+    <string name="username_details">비밀번호는 필요 없습니다. 공개된 종료된 대국만 읽습니다.</string>
+    <string name="show_games">대국 보기</string>
+    <string name="searching">검색 중…</string>
+    <string name="change_player">플레이어 변경</string>
+    <string name="no_player">OGS에 이 이름의 플레이어가 없습니다.</string>
+    <string name="no_connection">OGS에 연결할 수 없습니다</string>
+    <string name="bad_answer">OGS가 이 앱이 이해할 수 없는 응답을 보냈습니다.</string>
+    <string name="too_many_requests">OGS에 요청이 너무 많습니다. 나중에 다시 시도하세요.</string>
+    <string name="cannot_save">기보를 저장할 수 없습니다</string>
+    <string name="retry">다시 시도</string>
+    <string name="loading">불러오는 중…</string>
+    <string name="no_games">종료된 대국이 없습니다</string>
+    <string name="already_in_baduk">이미 Baduk에 있음</string>
+    <string name="played_black">내가 흑</string>
+    <string name="played_white">내가 백</string>
+    <string name="choose_games">대국을 선택하세요</string>
+    <string name="downloading">다운로드됨: %1$d/%2$d국</string>
+    <string name="won">승</string>
+    <string name="lost">패</string>
+    <string name="won_resignation">불계승</string>
+    <string name="lost_resignation">불계패</string>
+    <string name="won_time">시간승</string>
+    <string name="lost_time">시간패</string>
+    <string name="won_points">%1$s집 승</string>
+    <string name="lost_points">%1$s집 패</string>
+    <string name="won_one_point">1집 승</string>
+    <string name="lost_one_point">1집 패</string>
+    <string name="draw">무승부</string>
+    <string name="canceled">취소됨</string>
+    <string name="no_result">결과 없음</string>
+    <plurals name="import_games">
+        <item quantity="other">%1$d국 가져오기</item>
+    </plurals>
+</resources>

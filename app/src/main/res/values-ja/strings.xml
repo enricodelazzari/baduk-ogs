@@ -1,0 +1,42 @@
+<resources>
+    <string name="home">棋譜を取り込むには、Badukを開いて「棋譜」に進み、フォルダーをタップしてください。</string>
+    <string name="home_no_baduk">このアプリはBadukと一緒に使うものですが、この端末にはBadukがインストールされていません。</string>
+    <string name="open_baduk">Badukを開く</string>
+    <string name="unofficial">online-go.com（OGS）とは関係のない非公式アプリです。</string>
+    <string name="licenses">ライセンス</string>
+    <string name="back">戻る</string>
+    <string name="username">OGSのユーザー名</string>
+    <string name="username_details">パスワードは不要です。公開されている終局した対局だけを読み込みます。</string>
+    <string name="show_games">対局を表示</string>
+    <string name="searching">検索中…</string>
+    <string name="change_player">プレイヤーを変更</string>
+    <string name="no_player">この名前のプレイヤーはOGSにいません。</string>
+    <string name="no_connection">OGSに接続できません</string>
+    <string name="bad_answer">OGSから、このアプリが理解できない応答がありました。</string>
+    <string name="too_many_requests">OGSへのリクエストが多すぎます。時間をおいてもう一度お試しください。</string>
+    <string name="cannot_save">棋譜を保存できませんでした</string>
+    <string name="retry">再試行</string>
+    <string name="loading">読み込み中…</string>
+    <string name="no_games">終局した対局はありません</string>
+    <string name="already_in_baduk">Badukに取り込み済み</string>
+    <string name="played_black">あなたは黒番</string>
+    <string name="played_white">あなたは白番</string>
+    <string name="choose_games">対局を選んでください</string>
+    <string name="downloading">ダウンロード済み：%1$d/%2$d局</string>
+    <string name="won">勝ち</string>
+    <string name="lost">負け</string>
+    <string name="won_resignation">中押し勝ち</string>
+    <string name="lost_resignation">中押し負け</string>
+    <string name="won_time">時間切れ勝ち</string>
+    <string name="lost_time">時間切れ負け</string>
+    <string name="won_points">%1$s目勝ち</string>
+    <string name="lost_points">%1$s目負け</string>
+    <string name="won_one_point">1目勝ち</string>
+    <string name="lost_one_point">1目負け</string>
+    <string name="draw">持碁</string>
+    <string name="canceled">中止</string>
+    <string name="no_result">結果なし</string>
+    <plurals name="import_games">
+        <item quantity="other">%1$d局を取り込む</item>
+    </plurals>
+</resources>

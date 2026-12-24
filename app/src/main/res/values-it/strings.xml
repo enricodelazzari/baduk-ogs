@@ -1,0 +1,44 @@
+<resources>
+    <string name="home">Per importare le tue partite apri Baduk, poi “Partite”, e tocca la cartella.</string>
+    <string name="home_no_baduk">Questa app funziona solo insieme a Baduk, che non è installato su questo telefono.</string>
+    <string name="open_baduk">Apri Baduk</string>
+    <string name="unofficial">App non ufficiale, non affiliata a online-go.com (OGS).</string>
+    <string name="licenses">Licenze</string>
+    <string name="back">Indietro</string>
+    <string name="username">Nome utente OGS</string>
+    <string name="username_details">Non serve la password: vengono lette solo le partite pubbliche e finite.</string>
+    <string name="show_games">Mostra le partite</string>
+    <string name="searching">Ricerca in corso…</string>
+    <string name="change_player">Cambia giocatore</string>
+    <string name="no_player">Su OGS non c\'è nessun giocatore con questo nome.</string>
+    <string name="no_connection">Nessuna connessione a OGS</string>
+    <string name="bad_answer">OGS ha inviato una risposta che questa app non capisce.</string>
+    <string name="too_many_requests">OGS sta ricevendo troppe richieste. Riprova più tardi.</string>
+    <string name="cannot_save">Impossibile salvare le partite</string>
+    <string name="retry">Riprova</string>
+    <string name="loading">Caricamento…</string>
+    <string name="no_games">Nessuna partita finita</string>
+    <string name="already_in_baduk">Già in Baduk</string>
+    <string name="played_black">Giocavi con Nero</string>
+    <string name="played_white">Giocavi con Bianco</string>
+    <string name="choose_games">Scegli le partite</string>
+    <string name="downloading">Partite scaricate: %1$d di %2$d</string>
+    <string name="won">Vinta</string>
+    <string name="lost">Persa</string>
+    <string name="won_resignation">Vinta per abbandono</string>
+    <string name="lost_resignation">Persa per abbandono</string>
+    <string name="won_time">Vinta per il tempo</string>
+    <string name="lost_time">Persa per il tempo</string>
+    <string name="won_points">Vinta di %1$s punti</string>
+    <string name="lost_points">Persa di %1$s punti</string>
+    <string name="won_one_point">Vinta di 1 punto</string>
+    <string name="lost_one_point">Persa di 1 punto</string>
+    <string name="draw">Pareggio</string>
+    <string name="canceled">Annullata</string>
+    <string name="no_result">Nessun risultato</string>
+    <plurals name="import_games">
+        <item quantity="one">Importa %1$d partita</item>
+        <item quantity="many">Importa %1$d di partite</item>
+        <item quantity="other">Importa %1$d partite</item>
+    </plurals>
+</resources>

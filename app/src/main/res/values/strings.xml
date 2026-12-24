@@ -1,0 +1,44 @@
+<resources>
+    <string name="app_name" translatable="false">Baduk OGS</string>
+    <string name="home">To import your games, open Baduk, then “Games”, and tap the folder.</string>
+    <string name="home_no_baduk">This app only works together with Baduk, which is not installed on this phone.</string>
+    <string name="open_baduk">Open Baduk</string>
+    <string name="unofficial">An unofficial app, not affiliated with online-go.com (OGS).</string>
+    <string name="licenses">Licenses</string>
+    <string name="back">Back</string>
+    <string name="username">OGS username</string>
+    <string name="username_details">No password is needed: only public, finished games are read.</string>
+    <string name="show_games">Show the games</string>
+    <string name="searching">Searching…</string>
+    <string name="change_player">Change player</string>
+    <string name="no_player">There is no player with this name on OGS.</string>
+    <string name="no_connection">No connection to OGS</string>
+    <string name="bad_answer">OGS sent an answer that this app does not understand.</string>
+    <string name="too_many_requests">OGS is receiving too many requests. Try again later.</string>
+    <string name="cannot_save">Could not save the games</string>
+    <string name="retry">Retry</string>
+    <string name="loading">Loading…</string>
+    <string name="no_games">No finished games</string>
+    <string name="already_in_baduk">Already in Baduk</string>
+    <string name="played_black">You played Black</string>
+    <string name="played_white">You played White</string>
+    <string name="choose_games">Choose the games</string>
+    <string name="downloading">Games downloaded: %1$d of %2$d</string>
+    <string name="won">Won</string>
+    <string name="lost">Lost</string>
+    <string name="won_resignation">Won by resignation</string>
+    <string name="lost_resignation">Lost by resignation</string>
+    <string name="won_time">Won on time</string>
+    <string name="lost_time">Lost on time</string>
+    <string name="won_points">Won by %1$s points</string>
+    <string name="lost_points">Lost by %1$s points</string>
+    <string name="won_one_point">Won by 1 point</string>
+    <string name="lost_one_point">Lost by 1 point</string>
+    <string name="draw">Draw</string>
+    <string name="canceled">Canceled</string>
+    <string name="no_result">No result</string>
+    <plurals name="import_games">
+        <item quantity="one">Import %1$d game</item>
+        <item quantity="other">Import %1$d games</item>
+    </plurals>
+</resources>

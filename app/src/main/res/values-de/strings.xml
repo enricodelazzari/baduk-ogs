@@ -1,0 +1,43 @@
+<resources>
+    <string name="home">Um deine Partien zu importieren, öffne Baduk, dann „Partien“, und tippe auf den Ordner.</string>
+    <string name="home_no_baduk">Diese App funktioniert nur zusammen mit Baduk, das auf diesem Telefon nicht installiert ist.</string>
+    <string name="open_baduk">Baduk öffnen</string>
+    <string name="unofficial">Inoffizielle App, nicht mit online-go.com (OGS) verbunden.</string>
+    <string name="licenses">Lizenzen</string>
+    <string name="back">Zurück</string>
+    <string name="username">OGS-Benutzername</string>
+    <string name="username_details">Kein Passwort nötig: Es werden nur öffentliche, beendete Partien gelesen.</string>
+    <string name="show_games">Partien anzeigen</string>
+    <string name="searching">Suche läuft…</string>
+    <string name="change_player">Spieler wechseln</string>
+    <string name="no_player">Auf OGS gibt es keinen Spieler mit diesem Namen.</string>
+    <string name="no_connection">Keine Verbindung zu OGS</string>
+    <string name="bad_answer">OGS hat eine Antwort gesendet, die diese App nicht versteht.</string>
+    <string name="too_many_requests">OGS erhält zu viele Anfragen. Versuche es später noch einmal.</string>
+    <string name="cannot_save">Die Partien konnten nicht gespeichert werden</string>
+    <string name="retry">Wiederholen</string>
+    <string name="loading">Wird geladen…</string>
+    <string name="no_games">Keine beendeten Partien</string>
+    <string name="already_in_baduk">Schon in Baduk</string>
+    <string name="played_black">Du hast Schwarz gespielt</string>
+    <string name="played_white">Du hast Weiß gespielt</string>
+    <string name="choose_games">Partien auswählen</string>
+    <string name="downloading">Heruntergeladene Partien: %1$d von %2$d</string>
+    <string name="won">Gewonnen</string>
+    <string name="lost">Verloren</string>
+    <string name="won_resignation">Durch Aufgabe gewonnen</string>
+    <string name="lost_resignation">Durch Aufgabe verloren</string>
+    <string name="won_time">Auf Zeit gewonnen</string>
+    <string name="lost_time">Auf Zeit verloren</string>
+    <string name="won_points">Mit %1$s Punkten gewonnen</string>
+    <string name="lost_points">Mit %1$s Punkten verloren</string>
+    <string name="won_one_point">Mit 1 Punkt gewonnen</string>
+    <string name="lost_one_point">Mit 1 Punkt verloren</string>
+    <string name="draw">Unentschieden</string>
+    <string name="canceled">Abgebrochen</string>
+    <string name="no_result">Kein Ergebnis</string>
+    <plurals name="import_games">
+        <item quantity="one">%1$d Partie importieren</item>
+        <item quantity="other">%1$d Partien importieren</item>
+    </plurals>
+</resources>

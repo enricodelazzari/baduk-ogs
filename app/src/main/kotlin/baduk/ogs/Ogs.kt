@@ -1,0 +1,158 @@
+package baduk.ogs
+
+import androidx.annotation.StringRes
+import org.json.JSONException
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.time.Instant
+import java.time.format.DateTimeParseException
+
+data class Player(val id: Long, val name: String)
+
+/** A finished game, as its player sees it. */
+data class Game(
+    val id: Long,
+    val opponent: String,
+    val isBlack: Boolean,
+    val size: Int,
+    /** In milliseconds. */
+    val endedAt: Long,
+    /** How it ended, in the words of OGS. */
+    val outcome: String,
+    /** Null when nobody won. */
+    val isWon: Boolean?,
+)
+
+class GamePage(val games: List<Game>, val hasNext: Boolean)
+
+/** What can go wrong, in words for the user. */
+enum class Problem(@param:StringRes val message: Int) {
+    NO_PLAYER(R.string.no_player),
+    NO_CONNECTION(R.string.no_connection),
+    BAD_ANSWER(R.string.bad_answer),
+    TOO_MANY_REQUESTS(R.string.too_many_requests),
+}
+
+/** The [details] are technical, and not translated. */
+class OgsException(val problem: Problem, val details: String? = null) : IOException(details ?: problem.name)
+
+/** The few things this app asks to online-go.com, all public. [get] returns what is at an address. */
+class Ogs(private val get: (String) -> ByteArray = ::httpGet) {
+
+    /** The player called [name], in capitals or not. */
+    fun findPlayer(name: String): Player {
+        val encoded = URLEncoder.encode(name, "UTF-8")
+        // The first search is exact; the second one also finds longer names.
+        for (filter in listOf("username", "username__istartswith")) {
+            val players = json("$API/players/?$filter=$encoded").objects("results")
+            val player = players.firstOrNull { it.text("username").equals(name, ignoreCase = true) } ?: continue
+            return Player(parsing { player.getLong("id") }, player.text("username"))
+        }
+        throw OgsException(Problem.NO_PLAYER)
+    }
+
+    /** The finished games of [player], the latest first; [page] starts from 1. */
+    fun games(player: Player, page: Int): GamePage {
+        val answer = json(
+            "$API/players/${player.id}/games/" +
+                "?page_size=50&ordering=-ended&ended__isnull=false&annulled=false&page=$page",
+        )
+        return GamePage(answer.objects("results").mapNotNull { parseGame(it, player.id) }, hasNext = !answer.isNull("next"))
+    }
+
+    fun sgf(gameId: Long): ByteArray {
+        val sgf = get("$API/games/$gameId/sgf/")
+        // For example a page that says that the site is closed.
+        if (!sgf.decodeToString().trimStart('\uFEFF', ' ', '\r', '\n', '\t').startsWith("(")) {
+            throw OgsException(Problem.BAD_ANSWER, "Not an SGF")
+        }
+        return sgf
+    }
+
+    private fun json(url: String): JSONObject = get(url).let { parsing { JSONObject(it.decodeToString()) } }
+}
+
+/** The games to be left out are null: those not finished, not square, or in which the player is not one of the two. */
+private fun parseGame(json: JSONObject, playerId: Long): Game? {
+    val players = json.optJSONObject("players") ?: return null
+    val black = players.optJSONObject("black") ?: return null
+    val white = players.optJSONObject("white") ?: return null
+    val isBlack = when (playerId) {
+        black.optLong("id") -> true
+        white.optLong("id") -> false
+        else -> return null
+    }
+    val id = json.optLong("id")
+    val size = json.optInt("width")
+    val endedAt = try {
+        Instant.parse(json.text("ended")).toEpochMilli()
+    } catch (_: DateTimeParseException) {
+        return null
+    }
+    if (id <= 0 || size <= 0 || size != json.optInt("height")) return null
+    val blackLost = json.optBoolean("black_lost")
+    val whiteLost = json.optBoolean("white_lost")
+    return Game(
+        id,
+        opponent = (if (isBlack) white else black).text("username").ifEmpty { "?" },
+        isBlack,
+        size,
+        endedAt,
+        outcome = json.text("outcome"),
+        isWon = if (blackLost == whiteLost) null else if (isBlack) whiteLost else blackLost,
+    )
+}
+
+/** Unlike optString, which writes a missing value as "null". */
+private fun JSONObject.text(name: String): String = if (isNull(name)) "" else optString(name).trim()
+
+private fun JSONObject.objects(name: String): List<JSONObject> = parsing {
+    val array = getJSONArray(name)
+    (0 until array.length()).mapNotNull(array::optJSONObject)
+}
+
+private fun <T> parsing(parse: () -> T): T = try {
+    parse()
+} catch (e: JSONException) {
+    throw OgsException(Problem.BAD_ANSWER, e.message)
+}
+
+/** Says the name of the app to the site, but nothing about the user. */
+fun httpGet(url: String): ByteArray {
+    try {
+        val connection = URL(url).openConnection() as HttpURLConnection
+        connection.connectTimeout = TIMEOUT_MILLIS
+        connection.readTimeout = TIMEOUT_MILLIS
+        connection.setRequestProperty("User-Agent", "Baduk-OGS/${BuildConfig.VERSION_NAME}")
+        val code = connection.responseCode
+        if (code != HttpURLConnection.HTTP_OK) {
+            connection.disconnect()
+            throw OgsException(if (code == 429) Problem.TOO_MANY_REQUESTS else Problem.BAD_ANSWER, "HTTP $code")
+        }
+        return connection.inputStream.use(::readAll)
+    } catch (e: OgsException) {
+        throw e
+    } catch (e: IOException) {
+        throw OgsException(Problem.NO_CONNECTION, e.message)
+    }
+}
+
+private fun readAll(input: InputStream): ByteArray {
+    val output = ByteArrayOutputStream()
+    val buffer = ByteArray(16 * 1024)
+    while (true) {
+        val count = input.read(buffer)
+        if (count < 0) return output.toByteArray()
+        output.write(buffer, 0, count)
+        if (output.size() > MAX_BYTES) throw OgsException(Problem.BAD_ANSWER, "The answer is too long")
+    }
+}
+
+private const val API = "https://online-go.com/api/v1"
+private const val TIMEOUT_MILLIS = 20_000
+const val MAX_BYTES = 2 * 1024 * 1024
