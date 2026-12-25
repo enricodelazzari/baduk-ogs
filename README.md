@@ -75,12 +75,13 @@ The tests also save pictures of the screens in `app/build/screenshots`.
 
 ## Releasing
 
-Every push is tested and built by GitHub Actions. A tag such as `v0.5.0`, pushed or created from the
-GitHub website under Releases > Draft a new release, is also published as a GitHub release.
+Every push is tested and built by GitHub Actions. To publish a version, write it in
+`app/build.gradle.kts`, with a `versionCode` greater than the last one, and push to `main` a commit called
+`Release` and the version, such as `Release 0.5`: GitHub Actions creates the tag and the release. A tag pushed
+by hand works too.
 
 The repository needs the same secrets as
-[Baduk](https://github.com/enricodelazzari/baduk-client#releasing), with the same key. Without them
-the APK is marked `-test`, and later versions cannot update it.
+[Baduk](https://github.com/enricodelazzari/baduk-client#releasing), with the same key. Without them nothing is published.
 
 ## Privacy
 

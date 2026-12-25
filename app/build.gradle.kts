@@ -4,8 +4,6 @@ plugins {
 }
 
 // The release workflow sets these; see README.md.
-val releaseVersion: String? = providers.environmentVariable("RELEASE_VERSION").orNull?.ifEmpty { null }
-val releaseCode: String? = providers.environmentVariable("RELEASE_CODE").orNull?.ifEmpty { null }
 val keystore: String? = providers.environmentVariable("ANDROID_KEYSTORE").orNull
 val keystorePassword: String? = providers.environmentVariable("ANDROID_KEYSTORE_PASSWORD").orNull
 
@@ -21,8 +19,8 @@ android {
         applicationId = "io.github.enricodelazzari.baduk.ogs"
         minSdk = 26
         targetSdk = 36
-        versionCode = releaseCode?.toInt() ?: 5
-        versionName = releaseVersion ?: "0.5"
+        versionCode = 5
+        versionName = "0.5"
         // It is public, not a secret; see README.md.
         val ogsClientId = providers.gradleProperty("ogsClientId").getOrElse("")
         buildConfigField("String", "OGS_CLIENT_ID", "\"$ogsClientId\"")

@@ -1,4 +1,5 @@
-# Every push is tested and built; a tag such as v1.2.3 is also published as a release.
+# Every push is tested and built. A commit called "Release 1.2", with the version written in
+# app/build.gradle.kts, is also published, with its tag v1.2. So is a tag pushed by hand.
 name: Release
 
 on:
@@ -7,7 +8,8 @@ on:
     tags: ["v*"]
 
 concurrency:
-  group: ${{ github.ref }}
+  # What is being published is never stopped by a later push.
+  group: ${{ github.ref }}${{ startsWith(github.event.head_commit.message, 'Release ') && github.sha || '' }}
   cancel-in-progress: ${{ github.ref_type == 'branch' }}
 
 permissions:
@@ -21,67 +23,99 @@ jobs:
   version:
     runs-on: ubuntu-latest
     outputs:
-      name: ${{ steps.version.outputs.name }}
-      code: ${{ steps.version.outputs.code }}
+      # Empty when there is nothing to publish.
+      release: ${{ steps.version.outputs.release }}
     steps:
+      - uses: actions/checkout@v7
+
       - id: version
-        if: github.ref_type == 'tag'
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.token }}
+          MESSAGE: ${{ github.event.head_commit.message }}
         run: |
-          if [[ ! $GITHUB_REF_NAME =~ ^v([0-9]{1,3})\.([0-9]{1,2})(\.([0-9]{1,2}))?$ ]]; then
-            echo "::error::Use a tag such as v1.2.3, not $GITHUB_REF_NAME"
+          subject=${MESSAGE%%$'\n'*}
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            wanted=${GITHUB_REF_NAME#v}
+          elif [ "$GITHUB_REF_NAME" = "$DEFAULT_BRANCH" ] && [[ $subject =~ ^Release\ ([0-9]+(\.[0-9]+)+)$ ]]; then
+            wanted=${BASH_REMATCH[1]}
+          else
+            exit 0
+          fi
+          version=$(sed -nE 's/^ *versionName = "([^"]+)"$/\1/p' app/build.gradle.kts)
+          if [ "$wanted" != "$version" ]; then
+            echo "::error::This is version $version, not $wanted: change it in app/build.gradle.kts"
             exit 1
           fi
-          # Stores want a number that always grows: 1.2.3 becomes 10203.
-          code=$((10#${BASH_REMATCH[1]} * 10000 + 10#${BASH_REMATCH[2]} * 100 + 10#0${BASH_REMATCH[4]}))
-          echo "name=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
-          echo "code=$code" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_REF_TYPE" = branch ] &&
+            [ -n "$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v$version" --jq ".[] | select(.ref == \"refs/tags/v$version\") | .ref")" ]; then
+            echo "::error::Version $version has already been published"
+            exit 1
+          fi
+          echo "release=$version" >> "$GITHUB_OUTPUT"
 
   android:
     needs: version
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      RELEASE_VERSION: ${{ needs.version.outputs.name }}
-      RELEASE_CODE: ${{ needs.version.outputs.code }}
+      RELEASE: ${{ needs.version.outputs.release }}
     steps:
+      - name: Look for the signing key
+        if: env.RELEASE != ''
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ]; then
+            echo "::error::The secrets with the signing key are missing. See README.md."
+            exit 1
+          fi
+          base64 --decode <<< "$KEYSTORE_BASE64" > "$RUNNER_TEMP/baduk.p12"
+          keytool -list -keystore "$RUNNER_TEMP/baduk.p12" -storepass:env ANDROID_KEYSTORE_PASSWORD -alias baduk > /dev/null ||
+            { echo "::error::The signing key cannot be opened with that password"; exit 1; }
+
       - uses: actions/checkout@v7
 
+      # Without it the libraries are downloaded every time, and their site can refuse so many requests.
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: 21
+          cache: gradle
+
+      - uses: actions/cache@v5
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('gradle/libs.versions.toml') }}
 
       - name: Tests
         run: ./gradlew :app:testDebugUnitTest
 
       - name: Build
+        if: env.RELEASE == ''
+        run: ./gradlew :app:assembleRelease
+
+      - name: Build the signed APK
+        if: env.RELEASE != ''
         env:
-          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: |
+          export ANDROID_KEYSTORE="$RUNNER_TEMP/baduk.p12"
+          ./gradlew :app:assembleRelease
           mkdir dist
-          version=${RELEASE_VERSION:-dev}
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            export ANDROID_KEYSTORE="$RUNNER_TEMP/baduk.p12"
-            base64 --decode <<< "$KEYSTORE_BASE64" > "$ANDROID_KEYSTORE"
-            ./gradlew :app:assembleRelease
-            cp app/build/outputs/apk/release/app-release.apk "dist/baduk-ogs-$version.apk"
-          else
-            echo "::warning::No signing key: later versions cannot update this APK. See README.md."
-            ./gradlew :app:assembleRelease
-            cp app/build/outputs/apk/release/app-release.apk "dist/baduk-ogs-$version-test.apk"
-          fi
+          cp app/build/outputs/apk/release/app-release.apk "dist/baduk-ogs-$RELEASE.apk"
 
       - uses: actions/upload-artifact@v7
-        if: github.ref_type == 'tag'
+        if: env.RELEASE != ''
         with:
           name: android
           path: dist
           if-no-files-found: error
 
   publish:
-    if: github.ref_type == 'tag'
-    needs: android
+    if: needs.version.outputs.release != ''
+    needs: [version, android]
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -89,10 +123,13 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
+      TAG: v${{ needs.version.outputs.release }}
     steps:
       - run: |
           gh run download "$GITHUB_RUN_ID" --name android --dir dist
           # The release already exists when the tag was created from the GitHub website.
-          gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1 ||
-            gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes
-          find dist -type f -print0 | xargs -0 gh release upload "$GITHUB_REF_NAME" --clobber
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" dist/*.apk --clobber
+          else
+            gh release create "$TAG" dist/*.apk --target "$GITHUB_SHA" --generate-notes
+          fi
