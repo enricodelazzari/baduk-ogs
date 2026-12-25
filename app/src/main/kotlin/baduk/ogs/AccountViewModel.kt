@@ -1,11 +1,13 @@
 package baduk.ogs
 
 import android.app.Application
+import android.content.Context
 import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
@@ -15,11 +17,18 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** The correspondence games in progress of the user, and the open one. */
+/** What is on screen when no game is open. */
+enum class Page { GAMES, NEW_GAME, OPEN_CHALLENGES }
+
+/** With these the site did nothing, and there is nothing to read. */
+private val NotSent = listOf(Problem.SIGNED_OUT, Problem.NO_CONNECTION, Problem.TOO_MANY_REQUESTS)
+
+/** The correspondence games in progress of the user, the open one, and the challenges from which they begin. */
 class AccountViewModel(application: Application, private val savedState: SavedStateHandle) : AndroidViewModel(application) {
 
     private val account = Account(application)
     private val watch = TurnWatch(application)
+    private val settings = application.getSharedPreferences("newGame", Context.MODE_PRIVATE)
 
     var isSignedIn by mutableStateOf(account.isSignedIn)
         private set
@@ -36,6 +45,31 @@ class AccountViewModel(application: Application, private val savedState: SavedSt
     var openId by mutableStateOf(savedState.get<Long>("open"))
         private set
 
+    var page by mutableStateOf(Page.valueOf(savedState.get<String>("page") ?: Page.GAMES.name))
+        private set
+
+    /** The challenges that wait for the user. */
+    var received by mutableStateOf(emptyList<Challenge>())
+        private set
+
+    /** Those of the user that nobody has accepted yet; null until they are read. */
+    var waiting by mutableStateOf<List<Challenge>?>(null)
+        private set
+
+    /** Those of the others that the user can accept; null until they are read. */
+    var openChallenges by mutableStateOf<List<Challenge>?>(null)
+        private set
+
+    /** The challenge that the user is looking at. */
+    var challenge by mutableStateOf<Challenge?>(null)
+        private set
+
+    /** The choices of the last time, or the usual ones. */
+    var newGame by mutableStateOf(lastNewGame())
+        private set
+    var opponentName by mutableStateOf(savedState["opponent"] ?: "")
+        private set
+
     /** The open game with its board, or null until it arrives. */
     var game by mutableStateOf<OpenGame?>(null)
         private set
@@ -50,7 +84,10 @@ class AccountViewModel(application: Application, private val savedState: SavedSt
 
     /** The game where a move is being sent. */
     private var sendingTo by mutableStateOf<Long?>(null)
-    val isSending get() = sendingTo != null
+
+    /** Whether something about a challenge is being sent. */
+    private var isActing by mutableStateOf(false)
+    val isSending get() = sendingTo != null || isActing
 
     /** After a move the game must be read again before another one. */
     private var isOld by mutableStateOf(false)
@@ -93,7 +130,7 @@ class AccountViewModel(application: Application, private val savedState: SavedSt
     }
 
     private fun updateWatch() {
-        isListOpen = isOnScreen && isSignedIn && openId == null
+        isListOpen = isOnScreen && isSignedIn && openId == null && page == Page.GAMES
         watch.schedule(isSignedIn)
     }
 
@@ -104,6 +141,7 @@ class AccountViewModel(application: Application, private val savedState: SavedSt
         if (isWatching) {
             watch.turnOn()
             tellSeen(games ?: return, isAll = true)
+            if (waiting != null && isOnScreen) watch.seenChallenges(received)
         } else {
             watch.turnOff()
         }
@@ -159,6 +197,10 @@ class AccountViewModel(application: Application, private val savedState: SavedSt
         isSignedIn = false
         player = null
         games = null
+        received = emptyList()
+        waiting = null
+        openChallenges = null
+        writeOpponent("")
         error = null
         show(null)
     }
@@ -167,7 +209,11 @@ class AccountViewModel(application: Application, private val savedState: SavedSt
         val id = openId
         // The game is read in any case after a move.
         if (id != null && id == sendingTo) return
-        load { if (id == null) loadGames() else loadGame(id) }
+        when {
+            id != null -> load { loadGame(id) }
+            page == Page.GAMES -> load { loadGames() }
+            page == Page.OPEN_CHALLENGES -> load { loadOpenChallenges() }
+        }
     }
 
     /** One thing at a time: the latest. */
@@ -197,6 +243,13 @@ class AccountViewModel(application: Application, private val savedState: SavedSt
         val ids = withContext(Dispatchers.IO) { account.gamesInProgress(me) }
         val found = mutableListOf<OpenGame>()
         var strange: OgsException? = null
+        try {
+            loadChallenges(me)
+        } catch (e: OgsException) {
+            // The games can be played in any case.
+            if (e.problem != Problem.BAD_ANSWER) throw e
+            strange = e
+        }
         for (id in ids) {
             try {
                 found += withContext(Dispatchers.IO) { account.game(id, me, withBoard = false) }
@@ -210,6 +263,18 @@ class AccountViewModel(application: Application, private val savedState: SavedSt
         games = sorted(found, me)
         tellSeen(found, isAll = true)
         strange?.let { throw it }
+    }
+
+    private suspend fun loadChallenges(me: Player) {
+        val (sent, others) = withContext(Dispatchers.IO) { account.directChallenges() }.partition { it.isFrom(me) }
+        received = others.filter { it.isFor(me) }
+        if (isOnScreen) watch.seenChallenges(received)
+        waiting = withContext(Dispatchers.IO) { account.ownOpenChallenges(me) } + sent
+    }
+
+    private suspend fun loadOpenChallenges() {
+        val me = me()
+        openChallenges = withContext(Dispatchers.IO) { account.openChallenges(me, account.rank(me)) }
     }
 
     /** First those where the user has to move, and first of all the one with the least time. */
@@ -239,6 +304,13 @@ class AccountViewModel(application: Application, private val savedState: SavedSt
         reload()
     }
 
+    fun openPage(page: Page) {
+        show(null, page)
+        openChallenges = null
+        error = null
+        if (page == Page.OPEN_CHALLENGES) reload()
+    }
+
     /** Back to the list. */
     fun close() {
         show(null)
@@ -249,9 +321,12 @@ class AccountViewModel(application: Application, private val savedState: SavedSt
         }
     }
 
-    private fun show(id: Long?) {
+    private fun show(id: Long?, page: Page = Page.GAMES) {
         openId = id
         savedState["open"] = id
+        this.page = page
+        savedState["page"] = page.name
+        challenge = null
         game = null
         chosen = null
         isOld = false
@@ -291,9 +366,7 @@ class AccountViewModel(application: Application, private val savedState: SavedSt
             } catch (e: OgsException) {
                 failure = e
             }
-            // With these the site did nothing, and there is nothing to read.
-            val isNotSent = failure?.problem in listOf(Problem.SIGNED_OUT, Problem.NO_CONNECTION, Problem.TOO_MANY_REQUESTS)
-            if (!isNotSent) {
+            if (failure?.problem !in NotSent) {
                 if (failure != null && failure.code in 400..499) failure = OgsException(Problem.REFUSED, failure.details, failure.code)
                 if (openId == id) isOld = true
                 try {
@@ -309,6 +382,148 @@ class AccountViewModel(application: Application, private val savedState: SavedSt
             }
             sendingTo = null
             failure?.let { fail(it) }
+        }
+    }
+
+    // Challenges
+
+    private fun lastNewGame(): NewGame {
+        val usual = NewGame()
+        fun <T> last(name: String, options: List<T>, usual: T) = options.find { "$it" == settings.getString(name, null) } ?: usual
+        return NewGame(
+            isOpen = last("isOpen", listOf(true, false), usual.isOpen),
+            size = last("size", NewGame.Sizes, usual.size),
+            days = last("days", NewGame.Days, usual.days),
+            isRanked = last("isRanked", listOf(true, false), usual.isRanked),
+            color = last("color", NewGame.Colors, usual.color),
+            rules = last("rules", NewGame.Rules, usual.rules),
+        )
+    }
+
+    fun choose(game: NewGame) {
+        newGame = game
+        settings.edit {
+            putString("isOpen", "${game.isOpen}")
+            putString("size", "${game.size}")
+            putString("days", "${game.days}")
+            putString("isRanked", "${game.isRanked}")
+            putString("color", game.color)
+            putString("rules", game.rules)
+        }
+    }
+
+    fun writeOpponent(name: String) {
+        opponentName = name
+        savedState["opponent"] = name
+    }
+
+    fun look(challenge: Challenge?) {
+        this.challenge = challenge
+    }
+
+    val canSendChallenge get() = !isSending && (newGame.isOpen || opponentName.isNotBlank())
+
+    /** Sends the challenge once; if the answer is lost, the lists tell what happened. */
+    fun sendChallenge() {
+        if (!canSendChallenge) return
+        val game = newGame
+        val name = opponentName.trim()
+        act {
+            val me = me()
+            val opponent = if (game.isOpen) null else withContext(Dispatchers.IO) { account.findPlayer(name) }
+            if (opponent?.id == me.id) throw OgsException(Problem.YOURSELF)
+            val oldChallenges = waiting?.map { it.key }
+            val oldGames = games?.map { it.id }
+            attempt({ account.challenge(game, opponent) }) { failure ->
+                if (failure.code in 400..499) return@attempt false
+                // The new challenge cannot be told from the others.
+                if (oldChallenges == null) throw failure
+                loadChallenges(me)
+                val isWaiting = waiting.orEmpty().any {
+                    it.key !in oldChallenges && it.isDirect == (opponent != null) && (opponent == null || it.challenged?.id == opponent.id)
+                }
+                // Somebody may have accepted it at once.
+                isWaiting || oldGames != null && withContext(Dispatchers.IO) { account.gamesInProgress(me) }.any { it !in oldGames }
+            }
+            if (openId == null) show(null)
+            reload()
+        }
+    }
+
+    /** Begins the game and opens it. */
+    fun accept(challenge: Challenge) = act {
+        val me = me()
+        var gameId = challenge.gameId
+        attempt({ gameId = account.accept(challenge) }) {
+            val isBegun = gameId > 0 && gameId in withContext(Dispatchers.IO) { account.gamesInProgress(me) }
+            if (!isBegun) {
+                if (challenge.isDirect) loadChallenges(me) else loadOpenChallenges()
+                val left = if (challenge.isDirect) received else openChallenges.orEmpty()
+                if (left.none { it.key == challenge.key }) throw OgsException(Problem.CHALLENGE_TAKEN)
+            }
+            isBegun
+        }
+        received = received.filter { it.key != challenge.key }
+        if (openId == null) show(gameId.takeIf { it > 0 })
+        reload()
+    }
+
+    /** Withdraws a challenge of the user, or declines one of somebody else. */
+    fun remove(challenge: Challenge) = act {
+        val me = me()
+        attempt({ account.remove(challenge) }) {
+            loadChallenges(me)
+            (received + waiting.orEmpty()).none { it.key == challenge.key }
+        }
+        received = received.filter { it.key != challenge.key }
+        waiting = waiting?.filter { it.key != challenge.key }
+        reload()
+    }
+
+    /**
+     * Sends something once. When the site refuses it, or its answer is lost, [isDone] reads the lists to see whether
+     * it happened anyway, or throws a better explanation.
+     */
+    private suspend fun attempt(send: () -> Unit, isDone: suspend (OgsException) -> Boolean) {
+        val failure = try {
+            return withContext(Dispatchers.IO) { send() }
+        } catch (e: OgsException) {
+            if (e.problem in NotSent) throw e
+            e
+        }
+        // Something read before would be shown after what is read now.
+        loading?.cancel()
+        isLoading = false
+        try {
+            if (isDone(failure)) return
+        } catch (e: OgsException) {
+            if (e.problem == Problem.SIGNED_OUT) throw e
+            if (e.problem == Problem.CHALLENGE_TAKEN) throw OgsException(e.problem, failure.details, failure.code)
+            if (failure.code !in 400..499) {
+                // The list, unlike the choices of a new game, can be read again.
+                if (openId == null && page == Page.NEW_GAME) show(null)
+                throw OgsException(Problem.NO_ANSWER, failure.details)
+            }
+        }
+        throw OgsException(if (failure.code >= 400) Problem.CHALLENGE_REFUSED else Problem.CHALLENGE_NOT_RECEIVED, failure.details, failure.code)
+    }
+
+    /** One thing at a time. */
+    private fun act(block: suspend () -> Unit) {
+        if (isSending) return
+        isActing = true
+        challenge = null
+        error = null
+        viewModelScope.launch {
+            var failure: OgsException? = null
+            try {
+                block()
+            } catch (e: OgsException) {
+                failure = e
+            }
+            isActing = false
+            // Not after signing out.
+            if (isSignedIn) failure?.let(::fail)
         }
     }
 }

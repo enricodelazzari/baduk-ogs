@@ -9,6 +9,7 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.annotation.VisibleForTesting
 import androidx.core.content.edit
+import org.json.JSONException
 import org.json.JSONObject
 import java.net.URLEncoder
 import java.security.KeyStore
@@ -21,6 +22,7 @@ import javax.crypto.spec.GCMParameterSpec
 
 private const val REDIRECT = "gobo://baduk-ogs/callback"
 private const val FORM = "application/x-www-form-urlencoded"
+private const val CHALLENGE_PAGES = 5
 private const val DAY = 24 * 60 * 60 * 1000L
 
 // The tests replace these three.
@@ -148,13 +150,17 @@ class Account(context: Context) {
         var page = 1
         do {
             val answer = json(ask("GET", "/players/${player.id}/games/?ended__isnull=true&page_size=50&page=${page++}"))
-            ids += answer.objects("results").filter { isCorrespondence(it) && !it.optBoolean("rengo") }.map { it.optLong("id") }
+            ids += answer.objects("results")
+                .filter { isCorrespondence(it) && !it.optBoolean("rengo") && !isWaiting(it) }.map { it.optLong("id") }
         } while (!answer.isNull("next"))
         return ids.distinct()
     }
 
     private fun isCorrespondence(game: JSONObject) =
         parsing { JSONObject(game.text("time_control_parameters").ifEmpty { "{}" }) }.text("speed") == "correspondence"
+
+    /** The game of a challenge that nobody has accepted yet. */
+    private fun isWaiting(game: JSONObject) = game.has("started") && game.isNull("started")
 
     /** Without the board, unless [withBoard]. */
     fun game(id: Long, player: Player, withBoard: Boolean): OpenGame {
@@ -165,6 +171,60 @@ class Account(context: Context) {
     /** Plays at [point], or passes. */
     fun play(gameId: Long, point: Point?) {
         if (point == null) ask("POST", "/games/$gameId/pass/", "{}") else ask("POST", "/games/$gameId/move/", moveJson(point))
+    }
+
+    fun findPlayer(name: String): Player = synchronized(oneAtATime) { ogs.findPlayer(name) }
+
+    /** From 0, which is 30 kyu; null when it is not known. */
+    fun rank(player: Player): Int? = parseRank(json(ask("GET", "/players/${player.id}/")))
+
+    /** Those of [player] that anyone can accept. */
+    fun ownOpenChallenges(player: Player): List<Challenge> =
+        // In case the site does not listen to the filter.
+        challenges("/challenges/?challenger=${player.id}&page_size=50", isDirect = false).first.filter { it.isFrom(player) }
+
+    /** Those sent to the user, and by the user to someone. */
+    fun directChallenges(): List<Challenge> = challenges("/me/challenges/?page_size=50", isDirect = true).first
+
+    /** Those that [player] can accept, the latest first. The site is not asked for more than some pages. */
+    fun openChallenges(player: Player, rank: Int?): List<Challenge> {
+        val found = mutableListOf<Challenge>()
+        for (page in 1..CHALLENGE_PAGES) {
+            val (challenges, hasNext) = challenges("/challenges/?page_size=100&page=$page", isDirect = false)
+            found += challenges.filter { it.isOpenTo(player, rank) }
+            if (!hasNext) break
+        }
+        return found.distinctBy { it.id }.sortedByDescending { it.id }
+    }
+
+    /** With whether there is another page. What cannot be understood is left out. */
+    private fun challenges(path: String, isDirect: Boolean): Pair<List<Challenge>, Boolean> {
+        val answer = json(ask("GET", path))
+        return answer.objects("results").mapNotNull { parseChallenge(it, isDirect) }.distinctBy { it.id } to !answer.isNull("next")
+    }
+
+    /** Sends a challenge to [opponent], or to anyone; returns its number, or 0 if the site does not say it. */
+    fun challenge(game: NewGame, opponent: Player?): Long {
+        val path = if (opponent == null) "/challenges/" else "/players/${opponent.id}/challenge/"
+        return numberIn(ask("POST", path, game.json().toString()), "challenge")
+    }
+
+    /** Begins the game, and returns its number, or 0 when it is not known. */
+    fun accept(challenge: Challenge): Long =
+        numberIn(ask("POST", "${pathOf(challenge)}accept/", "{}"), "game").takeIf { it > 0 } ?: challenge.gameId
+
+    /** Withdraws a challenge of the user, or declines one of somebody else. */
+    fun remove(challenge: Challenge) {
+        ask("DELETE", pathOf(challenge))
+    }
+
+    private fun pathOf(challenge: Challenge) = (if (challenge.isDirect) "/me/challenges/" else "/challenges/") + "${challenge.id}/"
+
+    /** What the user wanted is done, even if the answer is strange. */
+    private fun numberIn(answer: ByteArray, name: String): Long = try {
+        numberOf(JSONObject(answer.decodeToString()), name)
+    } catch (_: JSONException) {
+        0
     }
 
     private fun json(answer: ByteArray) = parsing { JSONObject(answer.decodeToString()) }

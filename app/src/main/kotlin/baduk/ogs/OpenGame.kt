@@ -9,6 +9,9 @@ data class Point(val x: Int, val y: Int) {
 
 fun columnName(x: Int): String = "${"ABCDEFGHJKLMNOPQRSTUVWXYZ"[x]}"
 
+/** The sides of the boards that the screen can draw. */
+val BoardSizes = 1..25
+
 /** The stones on a board, which is not always square. */
 class Board(val width: Int, val height: Int) {
     private val stones = arrayOfNulls<Boolean>(width * height)
@@ -109,7 +112,7 @@ fun parseOpenGame(json: JSONObject, playerId: Long, state: JSONObject? = null): 
     fun player(color: String) = players.getJSONObject(color).let { Player(it.getLong("id"), it.text("username").ifEmpty { "?" }) }
     val width = data.getInt("width")
     val height = data.getInt("height")
-    if (width !in 1..25 || height !in 1..25) throw OgsException(Problem.BAD_ANSWER, "Board of $width×$height")
+    if (width !in BoardSizes || height !in BoardSizes) throw OgsException(Problem.BAD_ANSWER, "Board of $width×$height")
     val movesJson = data.getJSONArray("moves")
     val moves = (0 until movesJson.length()).map { index ->
         val move = movesJson.getJSONArray(index)

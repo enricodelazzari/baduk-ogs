@@ -443,7 +443,8 @@ class AccountScreenTest {
         assertEquals(count, site.asked().size)
         scenario!!.moveToState(Lifecycle.State.CREATED)
         TurnWatch(application).check()
-        assertEquals(count + 1, site.asked().size)
+        // The games, and the challenges.
+        assertEquals(count + 2, site.asked().size)
         assertEquals(0, notifications.size())
 
         scenario!!.moveToState(Lifecycle.State.RESUMED)

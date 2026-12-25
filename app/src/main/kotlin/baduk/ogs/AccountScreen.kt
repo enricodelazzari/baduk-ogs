@@ -72,7 +72,11 @@ fun AccountScreen(model: AccountViewModel, onOpenPage: (Uri) -> Unit, links: @Co
     val openId = model.openId
     when {
         !model.isSignedIn -> SignInScreen(model, onOpenPage, links)
-        openId == null -> GamesScreen(model, links)
+        openId == null -> when (model.page) {
+            Page.GAMES -> GamesScreen(model, onOpenPage, links)
+            Page.NEW_GAME -> NewGameScreen(model, onOpenPage)
+            Page.OPEN_CHALLENGES -> OpenChallengesScreen(model, onOpenPage)
+        }
         else -> GameScreen(model) { onOpenPage(Uri.parse("$SITE/game/$openId")) }
     }
 }
@@ -97,13 +101,13 @@ private fun SignInScreen(model: AccountViewModel, onOpenPage: (Uri) -> Unit, lin
     }
 
 @Composable
-private fun ReloadButton(model: AccountViewModel) =
+fun ReloadButton(model: AccountViewModel) =
     IconButton(model::reload, enabled = !model.isLoading && !model.isSending) {
         Icon(painterResource(R.drawable.ic_reload), stringResource(R.string.reload))
     }
 
 @Composable
-private fun Loading() {
+fun Loading() {
     val loading = stringResource(R.string.loading)
     Box(Modifier.fillMaxWidth().padding(24.dp), Alignment.Center) {
         CircularProgressIndicator(Modifier.semantics { contentDescription = loading })
@@ -112,33 +116,48 @@ private fun Loading() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun GamesScreen(model: AccountViewModel, links: @Composable () -> Unit) = Scaffold(
+private fun GamesScreen(model: AccountViewModel, onOpenPage: (Uri) -> Unit, links: @Composable () -> Unit) = Scaffold(
     topBar = { TopBar(model.player?.name ?: stringResource(R.string.app_name), null) { ReloadButton(model) } },
+    bottomBar = { BeginBar(model) },
 ) { padding ->
-    PullToRefreshBox(model.isLoading && model.games != null, model::reload, Modifier.fillMaxSize().padding(padding)) {
-        LazyColumn(Modifier.fillMaxSize()) {
-            model.error?.let { item { Box(Modifier.padding(16.dp)) { ErrorBand(it) } } }
-            val games = model.games
-            val player = model.player
-            if (games != null && player != null) {
-                val (playing, counting) = games.partition { it.phase == "play" }
-                val (mine, others) = playing.partition { it.isTurnOf(player.id) }
-                section(R.string.your_turn, mine, model, player)
-                section(R.string.not_your_turn, others, model, player)
-                section(R.string.stone_removal, counting, model, player)
-                if (games.isEmpty()) item { Text(stringResource(R.string.no_current_games), Modifier.padding(16.dp)) }
-            } else if (model.isLoading) {
-                item { Loading() }
-            }
-            item {
-                WatchSwitch(model)
-                HorizontalDivider()
-                links()
-                HorizontalDivider()
-                OutlineButton(R.string.sign_out, Modifier.fillMaxWidth().padding(16.dp), onClick = model::signOut)
+    Column(Modifier.padding(padding)) {
+        Notice(model, onOpenPage)
+        PullToRefreshBox(model.isLoading && model.games != null, model::reload, Modifier.fillMaxSize()) {
+            LazyColumn(Modifier.fillMaxSize()) {
+                val games = model.games
+                val player = model.player
+                if (games != null && player != null) {
+                    val waiting = model.waiting.orEmpty()
+                    if (games.isEmpty() && waiting.isEmpty() && model.received.isEmpty()) item { HowToBegin() }
+                    title(R.string.challenges_received, model.received)
+                    items(model.received, key = { it.key }) { ChallengeRow(it, player, model) }
+                    val (playing, counting) = games.partition { it.phase == "play" }
+                    val (mine, others) = playing.partition { it.isTurnOf(player.id) }
+                    section(R.string.your_turn, mine, model, player)
+                    section(R.string.not_your_turn, others, model, player)
+                    section(R.string.stone_removal, counting, model, player)
+                    title(R.string.waiting, waiting)
+                    items(waiting, key = { it.key }) { WaitingRow(it, player, model) }
+                } else if (model.isLoading) {
+                    item { Loading() }
+                }
+                item {
+                    WatchSwitch(model)
+                    HorizontalDivider()
+                    links()
+                    HorizontalDivider()
+                    OutlineButton(R.string.sign_out, Modifier.fillMaxWidth().padding(16.dp), onClick = model::signOut)
+                }
             }
         }
     }
+    ChallengeSheet(model)
+}
+
+@Composable
+private fun HowToBegin() = Column(Modifier.padding(16.dp), Arrangement.spacedBy(10.dp)) {
+    Text(stringResource(R.string.no_current_games), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+    Text(stringResource(R.string.how_to_begin))
 }
 
 @Composable
@@ -182,8 +201,9 @@ private fun WatchSwitch(model: AccountViewModel) = Column {
     }
 }
 
-private fun LazyListScope.section(@StringRes title: Int, games: List<OpenGame>, model: AccountViewModel, player: Player) {
-    if (games.isEmpty()) return
+/** Nothing if there is nothing [below] it. */
+private fun LazyListScope.title(@StringRes title: Int, below: List<Any>) {
+    if (below.isEmpty()) return
     item {
         Text(
             stringResource(title),
@@ -191,6 +211,10 @@ private fun LazyListScope.section(@StringRes title: Int, games: List<OpenGame>, 
             style = MaterialTheme.typography.titleLarge,
         )
     }
+}
+
+private fun LazyListScope.section(@StringRes title: Int, games: List<OpenGame>, model: AccountViewModel, player: Player) {
+    title(title, games)
     items(games, key = { it.id }) {
         GameRow(it, player, model.now) { model.open(it.id) }
         HorizontalDivider()
@@ -378,7 +402,7 @@ private fun Details(
 }
 
 @Composable
-private fun rulesText(rules: String): String = when (rules) {
+fun rulesText(rules: String): String = when (rules) {
     "chinese" -> stringResource(R.string.rules_chinese)
     "japanese" -> stringResource(R.string.rules_japanese)
     "korean" -> stringResource(R.string.rules_korean)

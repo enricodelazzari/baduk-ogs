@@ -7,6 +7,7 @@ import android.app.job.JobScheduler
 import android.content.Context
 import android.content.pm.PackageManager
 import androidx.test.core.app.ApplicationProvider
+import baduk.ogs.FakeAccountSite.FakeChallenge
 import baduk.ogs.FakeAccountSite.FakeGame
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -111,7 +112,7 @@ class TurnWatchTest {
         openList()
         game.moves += listOf(Point(5, 3), Point(5, 4))
         // On the screen it was my turn, so it is not read again for a while.
-        assertEquals(1, check().size)
+        assertEquals(0, check().count { "/games/1/" in it })
         assertNull(shown)
     }
 
@@ -153,6 +154,75 @@ class TurnWatchTest {
         assertNull(shown)
     }
 
+    private val shownChallenge
+        get() = shadowOf(manager).getNotification(CHALLENGE_NOTIFICATION)?.extras?.run {
+            getString(Notification.EXTRA_TITLE) to getString(Notification.EXTRA_TEXT)
+        }
+
+    @Test
+    fun tellsEachChallengeOnce() {
+        // Neither those of the user, nor those that this app cannot play.
+        site.challenges += FakeChallenge(1, "Me", isDirect = true, challenged = 8L to "Ada")
+        site.challenges += FakeChallenge(2, "Live", isDirect = true, edit = { put("time_control_parameters", """{"speed": "live"}""") })
+        check()
+        assertNull(shownChallenge)
+        val ada = FakeChallenge(3, "Ada", isDirect = true).also { site.challenges += it }
+        check()
+        assertEquals("Ada challenges you" to "19×19 · Friendly", shownChallenge)
+        manager.cancel(CHALLENGE_NOTIFICATION)
+        check()
+        assertNull(shownChallenge)
+        site.challenges += FakeChallenge(4, "Bo", isDirect = true)
+        check()
+        assertEquals("Challenges received: 2" to "Ada, Bo", shownChallenge)
+
+        // Withdrawn, or answered on the site.
+        site.challenges.removeAll { !it.isMine }
+        check()
+        assertNull(shownChallenge)
+
+        // Seen on the screen.
+        site.challenges += ada
+        watch.seenChallenges(listOf(parseChallenge(ada.json(), isDirect = true)!!))
+        check()
+        assertNull(shownChallenge)
+        assertNull(shown)
+        watch.turnOff()
+        assertTrue(context.getSharedPreferences("turns", Context.MODE_PRIVATE).all.isEmpty())
+    }
+
+    @Test
+    fun theChallengesDoNotHideTheTurns() {
+        game(1, "Ada", moves = 2)
+        site.challenges += FakeChallenge(3, "Bo", isDirect = true)
+        site.surprises["GET /api/v1/me/challenges/"] = { throw site.error(500) }
+        check()
+        assertEquals("Your turn against Ada" to null, shown)
+        assertNull(shownChallenge)
+        site.surprises.clear()
+
+        // Each notification opens its own thing.
+        check()
+        fun opened(id: Int) = shadowOf(shadowOf(manager).getNotification(id).contentIntent).savedIntent.getLongExtra(GAME_EXTRA, -1)
+        assertEquals(1L, opened(TURN_NOTIFICATION))
+        assertEquals(0L, opened(CHALLENGE_NOTIFICATION))
+
+        // After an error nothing else is asked.
+        site.surprises["GET /api/v1/games/"] = { throw site.error(429) }
+        assertEquals(0, check().count { "challenges" in it })
+    }
+
+    /** Somebody has accepted a challenge of the user, who plays first. */
+    @Test
+    fun tellsWhenAGameBegins() {
+        val challenge = FakeChallenge(1, "Me", color = "black").also { site.challenges += it }
+        check()
+        assertNull(shown)
+        site.accept(challenge)
+        check()
+        assertEquals("Your turn against Rival" to null, shown)
+    }
+
     @Test
     fun saysWhenLittleTimeIsLeft() {
         val ada = game(1, "Ada", moves = 2)
@@ -183,9 +253,10 @@ class TurnWatchTest {
         game(2, "Bo")
         openList()
         val list = "GET /api/v1/players/7/games/?ended__isnull=true&page_size=50&page=1"
+        val challenges = "GET /api/v1/me/challenges/?page_size=50"
         site.signIn(context)
-        assertEquals(listOf("GET /api/v1/me/", list, "GET /api/v1/games/2/"), check())
-        assertEquals(listOf(list, "GET /api/v1/games/2/"), check())
+        assertEquals(listOf("GET /api/v1/me/", list, "GET /api/v1/games/2/", challenges), check())
+        assertEquals(listOf(list, "GET /api/v1/games/2/", challenges), check())
         isListOpen = true
         assertEquals(emptyList<String>(), check())
         isListOpen = false

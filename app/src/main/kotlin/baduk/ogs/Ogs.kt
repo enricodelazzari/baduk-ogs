@@ -41,6 +41,10 @@ enum class Problem(@param:StringRes val message: Int) {
     NO_ANSWER(R.string.no_answer),
     REFUSED(R.string.move_refused),
     NOT_RECEIVED(R.string.move_not_received),
+    CHALLENGE_REFUSED(R.string.challenge_refused),
+    CHALLENGE_NOT_RECEIVED(R.string.challenge_not_received),
+    CHALLENGE_TAKEN(R.string.challenge_taken),
+    YOURSELF(R.string.yourself),
     SIGN_IN_FAILED(R.string.sign_in_failed),
     SIGNED_OUT(R.string.signed_out),
 }
@@ -147,15 +151,18 @@ fun httpSend(request: Request): ByteArray {
         connection.instanceFollowRedirects = isPublic
         connection.setRequestProperty("User-Agent", "Baduk-OGS/${BuildConfig.VERSION_NAME}")
         request.token?.let { connection.setRequestProperty("Authorization", "Bearer $it") }
-        request.body?.toByteArray()?.let { body ->
+        val body = request.body?.toByteArray()
+        if (body != null) {
             connection.setRequestProperty("Content-Type", request.type)
             connection.doOutput = true
             // With a known length Android does not send it again by itself when the connection falls.
             connection.setFixedLengthStreamingMode(body.size)
+        }
+        if (request.method != "GET") {
             connection.connect()
             isSent = true
-            connection.outputStream.use { it.write(body) }
         }
+        if (body != null) connection.outputStream.use { it.write(body) }
         val code = connection.responseCode
         if (code !in 200..299) {
             val reason = if (isPublic) null else reasonOf(connection)
@@ -174,7 +181,8 @@ fun httpSend(request: Request): ByteArray {
 /** Why the site refused a request, in its own words. */
 private fun reasonOf(connection: HttpURLConnection): String? = try {
     val json = JSONObject(connection.errorStream.use(::readAll).decodeToString())
-    json.text("error").ifEmpty { json.text("detail") }.take(200).ifEmpty { null }
+    // Or, when the fault is of some fields, their names and what is wrong.
+    json.text("error").ifEmpty { json.text("detail") }.ifEmpty { json.toString() }.take(200)
 } catch (_: Exception) {
     null
 }

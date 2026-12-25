@@ -17,6 +17,7 @@ import kotlin.concurrent.thread
 
 private const val CHANNEL = "turns"
 const val TURN_NOTIFICATION = 1
+const val CHALLENGE_NOTIFICATION = 2
 const val TURN_JOB = 1
 
 /** In the intent of the notification: the game to open, or 0 for the list. */
@@ -34,7 +35,8 @@ var isListOpen = false
 private val writing = Any()
 
 /**
- * Tells the user when it is their turn, if they want. It remembers, for each game in progress:
+ * Tells the user when it is their turn and when somebody challenges them, if they want. It remembers the received
+ * challenges that the user knows of and, for each game in progress:
  * - "told": the number of moves at the last turn of the user they know of, from a notification or from the screen;
  * - "isMine": whether it was their turn, and "readAt": when;
  * - "isShown": whether it is in the notification, with "opponent" and, if there is a limit, "endsAt" for its text.
@@ -63,6 +65,7 @@ class TurnWatch(private val context: Context) {
         synchronized(writing) { settings.edit(commit = true) { clear() } }
         schedule(isSignedIn = false)
         notifications.cancel(TURN_NOTIFICATION)
+        notifications.cancel(CHALLENGE_NOTIFICATION)
     }
 
     /** Scheduling again would make the half hour start again. */
@@ -93,17 +96,31 @@ class TurnWatch(private val context: Context) {
         }
     }
 
+    /** The user sees on the screen all the [received] challenges. */
+    fun seenChallenges(received: List<Challenge>) {
+        if (!isOn) return
+        synchronized(writing) {
+            saveChallenges(received)
+            notifications.cancel(CHALLENGE_NOTIFICATION)
+        }
+    }
+
+    private fun saveChallenges(received: List<Challenge>) =
+        settings.edit(commit = true) { putStringSet("challenges", received.map { "${it.id}" }.toSet()) }
+
     /** Asks the site and tells what is new. Waits for the answers. */
     fun check(isStopped: () -> Boolean = { false }) {
         if (!isOn || isBlocked || isListOpen) return
         val account = Account(context)
         val read = mutableListOf<OpenGame>()
         var inProgress: Set<Long>? = null
+        var received: List<Challenge>? = null
         val player = try {
             account.me().also { player ->
                 val ids = account.gamesInProgress(player)
                 inProgress = ids.toSet()
                 val known = synchronized(writing) { load() }
+                var isAnswering = true
                 for (id in ids) {
                     if (isStopped()) break
                     if (!isWorthReading(known[id])) continue
@@ -114,7 +131,15 @@ class TurnWatch(private val context: Context) {
                         if (e.problem == Problem.BAD_ANSWER && e.code < 500) continue
                         if (e.problem == Problem.SIGNED_OUT) throw e
                         // The others wait for the next time.
+                        isAnswering = false
                         break
+                    }
+                }
+                if (isAnswering && !isStopped()) {
+                    try {
+                        received = account.directChallenges().filter { it.isFor(player) }
+                    } catch (e: OgsException) {
+                        if (e.problem == Problem.SIGNED_OUT) throw e
                     }
                 }
             }
@@ -142,7 +167,21 @@ class TurnWatch(private val context: Context) {
             }
             save(known)
             show(known, isNew)
+            received?.let(::tellChallenges)
         }
+    }
+
+    /** Each challenge once. */
+    private fun tellChallenges(received: List<Challenge>) {
+        val told = settings.getStringSet("challenges", null).orEmpty()
+        saveChallenges(received)
+        if (received.isEmpty()) return notifications.cancel(CHALLENGE_NOTIFICATION)
+        if (received.all { "${it.id}" in told }) return
+        val single = received.singleOrNull()
+        val title = if (single != null) context.getString(R.string.challenge_from, single.challenger.name)
+        else context.getString(R.string.challenges_count, received.size)
+        val text = if (single != null) single.terms?.let(context.resources::summary) else received.joinToString { it.challenger.name }
+        notify(CHALLENGE_NOTIFICATION, title, text, 0, isNew = true)
     }
 
     /**
@@ -195,17 +234,17 @@ class TurnWatch(private val context: Context) {
             title = context.getString(R.string.turn_in_games, shown.size)
             text = shown.values.joinToString { game -> game.text("opponent") + timeLeft(game)?.let { " ($it)" }.orEmpty() }
         }
-        notify(title, text, if (single != null) shown.keys.single() else 0, isNew)
+        notify(TURN_NOTIFICATION, title, text, if (single != null) shown.keys.single() else 0, isNew)
     }
 
     private fun askToSignIn() {
         // Not after signing out, which also turns this off.
         if (!isOn) return
         schedule(isSignedIn = false)
-        notify(context.getString(R.string.turns_stopped), context.getString(R.string.signed_out), 0, isNew = true)
+        notify(TURN_NOTIFICATION, context.getString(R.string.turns_stopped), context.getString(R.string.signed_out), 0, isNew = true)
     }
 
-    private fun notify(title: String, text: String?, gameId: Long, isNew: Boolean) {
+    private fun notify(id: Int, title: String, text: String?, gameId: Long, isNew: Boolean) {
         createChannel()
         val open = openMain(context).putExtra(GAME_EXTRA, gameId)
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -214,17 +253,17 @@ class TurnWatch(private val context: Context) {
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))
-            .setContentIntent(PendingIntent.getActivity(context, 0, open, flags))
+            .setContentIntent(PendingIntent.getActivity(context, id, open, flags))
             .setAutoCancel(true)
             .setOnlyAlertOnce(!isNew)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .build()
-        notifications.notify(TURN_NOTIFICATION, notification)
+        notifications.notify(id, notification)
     }
 
     /** If it is already there only its name changes, with the language. */
     private fun createChannel() = notifications.createNotificationChannel(
-        NotificationChannel(CHANNEL, context.getString(R.string.your_turn), NotificationManager.IMPORTANCE_DEFAULT),
+        NotificationChannel(CHANNEL, context.getString(R.string.turns_and_challenges), NotificationManager.IMPORTANCE_DEFAULT),
     )
 }
 
