@@ -18,6 +18,7 @@ private const val TOGETHER_MILLIS = 50L
 
 /** How long to wait for a connection before sending something, and how long before giving up on its answer. */
 private const val CONNECTION_MILLIS = 15_000L
+private const val PATIENCE_MILLIS = 3_000L
 private const val ANSWER_MILLIS = 8_000L
 private const val RECONNECTION_MILLIS = 40_000L
 
@@ -61,8 +62,12 @@ class LiveGame(
     var isCurrent = false
         private set
 
-    /** What cannot be done without the socket is refused then. */
     val isPlayer get() = game?.isBlack(player.id) != null
+
+    /** Whether what needs the socket can be done. */
+    private val isReady get() = isCurrent && isPlayer && !isGuest
+    val canCancel get() = isReady && game!!.isCancellable
+    val canUndo get() = isReady && game!!.run { phase == PLAY && undo == null && !isTurnOf(player.id) && colors.lastOrNull() == isBlack(player.id) }
 
     private var isStopped = false
     private var telling: Job? = null
@@ -74,8 +79,10 @@ class LiveGame(
 
     fun start() {
         connection.add(this)
-        // The socket needs some seconds, or cannot be reached.
-        if (!connection.isConnected) scope.launch {
+        // The socket needs some seconds, or cannot be reached, or does not know the user and the game is private.
+        scope.launch {
+            if (connection.isConnected) delay(PATIENCE_MILLIS)
+            if (record != null || isStopped) return@launch
             val read = try {
                 withContext(io) { account.game(id) }
             } catch (_: OgsException) {

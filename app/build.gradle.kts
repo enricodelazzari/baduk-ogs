@@ -49,6 +49,9 @@ android {
     // Lets the user choose the language in the settings of the phone, from Android 13.
     androidResources.generateLocaleConfig = true
 
+    // A list that OkHttp only needs for cookies, which are not used here.
+    androidResources.ignoreAssetsPatterns += "!PublicSuffixDatabase.list"
+
     buildFeatures {
         aidl = true
         buildConfig = true

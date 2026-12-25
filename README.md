@@ -3,41 +3,29 @@
 > [!WARNING]
 > This app is still in development and is not ready for use.
 
-The plugin that lets [Baduk](https://github.com/enricodelazzari/baduk-client) import the finished
-public games of a player of [online-go.com](https://online-go.com) (OGS). By itself, it plays the
-correspondence games of who signs in to OGS.
+The plugin that connects [Baduk](https://github.com/enricodelazzari/baduk-client) to
+[online-go.com](https://online-go.com) (OGS): to play there, and to import the finished games of a player.
+It has the account and the connection; the games begin and are played in Baduk.
 
 It is unofficial: it is not affiliated with OGS, nor approved by it.
 
 ## Using it
 
-1. Install the APK. It needs Android 8 or later.
-2. In Baduk, open "Games" and tap the folder.
-3. The first time, write the OGS username. Then choose the games and tap "Import".
+Install the APK, next to Baduk 0.102 or later. It needs Android 8 or later.
 
-Only finished games are listed: the rules of OGS forbid computer help in the others, and Baduk can
-analyze the games it imports. This needs no password.
+To import finished games, in Baduk open "Games" and tap the folder. The first time, write the OGS username.
+Then choose the games and tap "Import". This needs no password. Only finished games are listed: the rules of
+OGS forbid computer help in the others, and Baduk can analyze the games it imports.
 
-To play, open Baduk OGS by its icon and tap "Sign in with OGS". A game begins with a challenge:
+To play, sign in: from Baduk, or opening Baduk OGS by its icon and tapping "Sign in with OGS". Then everything
+is in Baduk: live games against an opponent found by OGS, correspondence games, challenges, undo, resignation
+and the count at the end. Not here: rengo, chat, and publishing a live challenge.
 
-- "New game" publishes one that anyone can accept, or sends it to a player. It waits in the list, where
-  it can be withdrawn, until somebody accepts it.
-- "Open challenges" are those of the other players: accepting one begins the game at once. Those that
-  you cannot accept, because of your rank, are left out.
-- The challenges received are in the list too, to accept or decline.
-
-The correspondence games in progress are listed, first those where it is your turn. In a game, touch a point
-and then "Play here": a move cannot be taken back.
-
-"Tell me when it is my turn", under the list, sends a notification when an opponent has moved, a game has
-begun with your move, or a challenge has arrived. It is off until you turn it on. The app then looks
-about every half hour, and the phone can delay it, for example to save the battery: it is not for live
-games. Each turn is told once. If you play on the website, the app can take up to three hours to notice that
-the turn is no longer yours, and tells the next one after that.
-
-Not here: live games and rengo, whose challenges are not shown either; resigning, chat, undo and the count
-at the end, for which a button opens the game on online-go.com. There is no analysis, and games in progress
-are never given to Baduk.
+"Tell me when it is my turn" sends a notification when, in a correspondence game, an opponent has moved or a
+game has begun with your move, or when a challenge has arrived. It is off until you turn it on. The app then
+looks about every half hour, and the phone can delay it, for example to save the battery. Each turn is told
+once, and not if you have already seen it in Baduk. If you play on the website, the app can take up to three
+hours to notice that the turn is no longer yours, and tells the next one after that.
 
 ## Signing in to OGS
 
@@ -53,7 +41,12 @@ is not used. Without the id the app can be built, but not sign in.
 
 ## How Baduk uses it
 
-Baduk starts, for a result, the activity with the action `baduk.ogs.PICK_GAMES`, with this extra:
+To play, Baduk binds a service, whose commands and events are in [LINK.md](LINK.md). Only an app signed with the
+same key can use it. The connection for live games is a WebSocket, open only while something needs it: a game on
+the screen, the search of an opponent or the list of the open challenges. A move counts as played only when OGS
+shows it, and is never sent twice: if its answer is lost, the app connects again and looks at the game.
+
+To import, Baduk starts, for a result, the activity with the action `baduk.ogs.PICK_GAMES`, with this extra:
 
 - `gameIds`, a `long[]`: the OGS games it already has, which cannot be chosen.
 
@@ -93,9 +86,11 @@ The username stays on the phone, to not ask for it again.
 
 To play, you sign in on the website of OGS, in the browser: the app never sees the password. It receives two
 tokens, which let it act for you; it keeps them on the phone, encrypted with a key of the Android Keystore,
-and sends them only to online-go.com, together with the moves you play and the challenges you send, accept,
-decline or withdraw. "Sign out" deletes the tokens from the phone and asks OGS to revoke them. The choices of
-the last new game stay on the phone, but not the name of the opponent.
+and sends them only to online-go.com. From there it gets another one for live games, which it never writes on
+the phone. It sends what you do in the games, the challenges you send, accept, decline or withdraw, the search
+of an opponent, how long the messages take to arrive, and a random number that changes each time the app starts.
+"Sign out" deletes the tokens from the phone and asks OGS to revoke them. Baduk receives your name and the games,
+not the tokens.
 
 If you want to be told when it is your turn, about every half hour the app asks OGS for your games in
 progress, also while it is closed. To not tell the same turn twice it keeps on the phone, for each game, its
@@ -103,8 +98,10 @@ number, how many moves it has, the time left and the name of the opponent, and t
 received, until you turn this off or sign out. The names are also in the notifications, on the lock screen
 too. No other service is involved.
 
-OGS is a free service: the app sends one request at a time and never insists after an error.
+OGS is a free service: the app sends one request at a time and never insists after an error. If the live
+connection falls it tries again, waiting longer each time, up to half a minute.
 
 ## License
 
-[MIT](LICENSE). The libraries and the font have their own licenses, listed in the app.
+[MIT](LICENSE). The libraries (AndroidX, Kotlin and, for the WebSocket, OkHttp) and the font have their own
+licenses, listed in the app.

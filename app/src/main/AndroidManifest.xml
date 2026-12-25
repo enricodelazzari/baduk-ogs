@@ -1,6 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- Only an app with the same signature, that is Baduk, can use the link. -->
+    <permission
+        android:name="io.github.enricodelazzari.baduk.permission.OGS"
+        android:protectionLevel="signature" />
+
     <!-- Only to connect to online-go.com. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
@@ -33,6 +38,11 @@
                 <action android:name="baduk.ogs.PICK_GAMES" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
+            <!-- How Baduk asks to sign in; see LINK.md. -->
+            <intent-filter>
+                <action android:name="baduk.ogs.SIGN_IN" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
         </activity>
 
         <!-- Where the browser comes back after signing in. It has no screen. -->
@@ -51,6 +61,16 @@
                     android:scheme="gobo" />
             </intent-filter>
         </activity>
+
+        <!-- How Baduk plays; see LINK.md. -->
+        <service
+            android:name=".LinkService"
+            android:exported="true"
+            android:permission="io.github.enricodelazzari.baduk.permission.OGS">
+            <intent-filter>
+                <action android:name="baduk.ogs.link.OgsLink" />
+            </intent-filter>
+        </service>
 
         <service
             android:name=".TurnJob"

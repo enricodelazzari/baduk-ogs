@@ -91,6 +91,8 @@ class LiveConnectionTest {
         // Trying again asks again who the user is.
         live.userId = 7
         connection.open()
+        assertEquals(State.GUEST, connection.state)
+        connection.retry()
         pass(0)
         assertEquals(State.READY, connection.state)
         assertEquals(2, identities)
@@ -107,7 +109,7 @@ class LiveConnectionTest {
         // An error instead of an answer.
         live.surprises["authenticate"] = { live.answer(it, null, JSONObject().put("message", "Bad token")) }
         identify = { LiveIdentity(Player(7, "Me"), 7, "jwt-secret") }
-        connection.open()
+        connection.retry()
         pass(0)
         assertEquals("Bad token", connection.problem!!.details)
     }
@@ -327,7 +329,7 @@ class SearchesTest {
         open()
         assertEquals("failed LIVE_UNAVAILABLE", told.last())
         live.userId = 7
-        connection.open()
+        connection.retry()
         automatch.find(9, "live")
         pass(0)
         live.event("ERROR", "You are banned")

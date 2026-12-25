@@ -51,17 +51,30 @@ class Automatch(
         connection.add(this)
     }
 
-    /** A game that begins just before this must be played all the same. */
+    /** A game that begins just before this must be played all the same: only the next change says how it ended. */
     fun cancel() {
         val search = search?.takeUnless { it.isCancelled } ?: return
         search.isCancelled = true
-        val wasSent = search.sentOn == connection.number && connection.send("automatch/cancel", JSONObject().put("uuid", search.id))
-        if (!wasSent) return finish("cancelled")
+        if (!sendCancel(search)) return finish("cancelled")
         grace = scope.launch {
             delay(GRACE_MILLIS)
             if (this@Automatch.search == search) finish("cancelled")
         }
     }
+
+    /** Until a cancelled search has an outcome. */
+    suspend fun awaitEnd() {
+        while (isOn) delay(50)
+    }
+
+    /** Nobody is there any more to play. */
+    fun abandon() {
+        search?.let(::sendCancel)
+        end()
+    }
+
+    private fun sendCancel(search: Search) =
+        search.sentOn == connection.number && connection.send("automatch/cancel", JSONObject().put("uuid", search.id))
 
     private fun end() {
         grace?.cancel()
@@ -114,7 +127,7 @@ class Automatch(
         if (search.sentOn == 0) oldGames += id
         val isLive = game.optInt("time_per_move", Int.MAX_VALUE) < LIVE_SECONDS
         if (id <= 0 || id in oldGames || !isLive || game.optInt("move_number") > 1 || game.text("phase") == "finished") return
-        connection.send("automatch/cancel", JSONObject().put("uuid", search.id))
+        sendCancel(search)
         finish("found", id)
     }
 

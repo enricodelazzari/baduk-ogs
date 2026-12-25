@@ -26,8 +26,9 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ========================
-AndroidX, Jetpack Compose, Kotlin and kotlinx.coroutines
+AndroidX, Jetpack Compose, Kotlin, kotlinx.coroutines, OkHttp and Okio
 https://developer.android.com/jetpack/androidx  https://kotlinlang.org
+https://square.github.io/okhttp  https://square.github.io/okio
 ========================
 
                                  Apache License

@@ -25,6 +25,7 @@ class SeekGraph(private val connection: LiveConnection, private val onChange: ()
     fun start() {
         if (isOn) return
         isOn = true
+        isOld = true
         arrived = CompletableDeferred()
         connection.add(this)
     }
@@ -41,7 +42,7 @@ class SeekGraph(private val connection: LiveConnection, private val onChange: ()
     /** What is open now, or null when the site did not say it in time. */
     suspend fun list(): OpenChallenges? {
         withTimeoutOrNull(LIST_MILLIS) { arrived.await() } ?: return null
-        return if (isOn) OpenChallenges(challenges.values.toList(), strange.values.toList()) else null
+        return if (isOn && !isOld) OpenChallenges(challenges.values.toList(), strange.values.toList()) else null
     }
 
     private fun clear() {
@@ -50,9 +51,14 @@ class SeekGraph(private val connection: LiveConnection, private val onChange: ()
     }
 
     override fun onState(state: LiveConnection.State) {
-        // Who the user is does not matter for these.
-        if (!connection.isConnected) return
         isOld = true
+        // Who the user is does not matter for these.
+        if (!connection.isConnected) {
+            // It can take long: nobody waits for it.
+            if (connection.problem != null) arrived.complete(Unit)
+            return
+        }
+        if (arrived.isCompleted) arrived = CompletableDeferred()
         connection.send("seek_graph/connect", CHANNEL)
     }
 

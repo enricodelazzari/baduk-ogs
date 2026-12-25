@@ -8,6 +8,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -82,8 +84,8 @@ class LiveConnection(
     private var lastId = 0
     private var isAnswered = false
 
-    var state = State.CLOSED
-        private set
+    private val states = MutableStateFlow(State.CLOSED)
+    val state get() = states.value
 
     /** Goes up at each new connection. */
     var number = 0
@@ -111,13 +113,20 @@ class LiveConnection(
     }
 
     fun open() {
-        // Who the user is may be clear now.
-        if (state == State.GUEST) close()
         if (job != null) return
         problem = null
         change(State.CONNECTING)
         job = scope.launch { stay() }
     }
+
+    /** As [open], but if OGS did not know the user it asks again. */
+    fun retry() {
+        if (state == State.GUEST) close()
+        open()
+    }
+
+    /** Waits until it is clear whether OGS knows the user, at most for [millis]; returns the [state]. */
+    suspend fun await(millis: Long): State = withTimeoutOrNull(millis) { states.first { it != State.CONNECTING } } ?: state
 
     fun close() {
         job?.cancel()
@@ -177,7 +186,7 @@ class LiveConnection(
                 problem = OgsException(Problem.NO_CONNECTION, e.message)
             }
             // Also when it already was: now it is known why.
-            state = State.CONNECTING
+            states.value = State.CONNECTING
             tell { onState(State.CONNECTING) }
             withTimeoutOrNull(wait) { hurried.receive() }
             wait = (wait * 2).coerceAtMost(LONGEST_WAIT_MILLIS)
@@ -286,7 +295,7 @@ class LiveConnection(
 
     private fun change(new: State) {
         if (new == state) return
-        state = new
+        states.value = new
         tell { onState(new) }
     }
 
