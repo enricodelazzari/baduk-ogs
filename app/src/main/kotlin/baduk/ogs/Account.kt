@@ -54,11 +54,11 @@ class Account(context: Context) {
 
     // Signing in
 
-    /** The page where the user signs in. Only its answer will be accepted, once. */
-    fun startSignIn(): Uri {
+    /** The page where the user signs in; [isForBaduk] when they come from there. Only its answer will be accepted, once. */
+    fun startSignIn(isForBaduk: Boolean = false): Uri {
         val state = randomText()
         val verifier = randomText()
-        save("signIn", JSONObject().put("state", state).put("verifier", verifier))
+        save("signIn", JSONObject().put("state", state).put("verifier", verifier).put("isForBaduk", isForBaduk))
         return Uri.parse("$SITE/oauth2/authorize/").buildUpon()
             .appendQueryParameter("client_id", clientId)
             .appendQueryParameter("response_type", "code")
@@ -83,14 +83,15 @@ class Account(context: Context) {
 
     val hasAnswer get() = load("signIn")?.has("answered") == true
 
-    /** Exchanges the received code for the tokens. Does nothing if the user refused. */
-    fun finishSignIn() {
-        val signIn = load("signIn") ?: return
+    /** Exchanges the received code for the tokens, unless the user refused. Returns whether to go back to Baduk. */
+    fun finishSignIn(): Boolean {
+        val signIn = load("signIn") ?: return false
+        val isForBaduk = signIn.optBoolean("isForBaduk")
         // A code can be used only once.
         settings.edit(commit = true) { remove("signIn") }
         val error = signIn.text("error")
         val code = signIn.text("code")
-        if (error == "access_denied") return
+        if (error == "access_denied") return isForBaduk
         if (code.isEmpty()) throw OgsException(Problem.SIGN_IN_FAILED, error.take(200))
         synchronized(oneAtATime) {
             try {
@@ -106,6 +107,7 @@ class Account(context: Context) {
                 throw e
             }
         }
+        return isForBaduk
     }
 
     private fun askTokens(vararg fields: Pair<String, String>): JSONObject {
@@ -122,7 +124,7 @@ class Account(context: Context) {
 
     /** Forgets the tokens at once; returns what tells the site to forget them too. */
     fun signOut(): () -> Unit {
-        val session = synchronized(storing) { load("session").also { settings.edit(commit = true) { clear() } } }
+        val session = synchronized(storing) { load("session").also { forget() } }
         fun revoke() {
             if (session == null) return
             // With this token OGS also forgets the other one.
@@ -144,14 +146,21 @@ class Account(context: Context) {
         return player
     }
 
-    /** The numbers of the correspondence games in progress between two players. */
-    fun gamesInProgress(player: Player): List<Long> {
+    /** Who the user is for the socket. OGS answers as to a guest if it does not recognize them there. */
+    fun liveIdentity(): LiveIdentity {
+        val json = json(ask("GET", "/ui/config/"))
+        val jwt = json.text("user_jwt").ifEmpty { throw OgsException(Problem.LIVE_UNAVAILABLE, "No user_jwt") }
+        return LiveIdentity(me(), json.optJSONObject("user")?.optLong("id") ?: 0, jwt)
+    }
+
+    /** The numbers of the games in progress of [player]: those of correspondence, or also the live ones. */
+    fun gamesInProgress(player: Player, withLive: Boolean): List<Long> {
         val ids = mutableListOf<Long>()
         var page = 1
         do {
             val answer = json(ask("GET", "/players/${player.id}/games/?ended__isnull=true&page_size=50&page=${page++}"))
             ids += answer.objects("results")
-                .filter { isCorrespondence(it) && !it.optBoolean("rengo") && !isWaiting(it) }.map { it.optLong("id") }
+                .filter { (withLive || isCorrespondence(it)) && !it.optBoolean("rengo") && !isWaiting(it) }.map { it.optLong("id") }
         } while (!answer.isNull("next"))
         return ids.distinct()
     }
@@ -162,16 +171,16 @@ class Account(context: Context) {
     /** The game of a challenge that nobody has accepted yet. */
     private fun isWaiting(game: JSONObject) = game.has("started") && game.isNull("started")
 
-    /** Without the board, unless [withBoard]. */
-    fun game(id: Long, player: Player, withBoard: Boolean): OpenGame {
-        val game = json(ask("GET", "/games/$id/"))
-        return parseOpenGame(game, player.id, if (withBoard) json(ask("GET", "/games/$id/state/")) else null)
-    }
+    fun game(id: Long): GameRecord = GameRecord(gameDataOf(json(ask("GET", "/games/$id/"))))
 
     /** Plays at [point], or passes. */
     fun play(gameId: Long, point: Point?) {
-        if (point == null) ask("POST", "/games/$gameId/pass/", "{}") else ask("POST", "/games/$gameId/move/", moveJson(point))
+        if (point == null) ask("POST", "/games/$gameId/pass/", "{}")
+        else ask("POST", "/games/$gameId/move/", JSONObject().put("move", lettersOf(point)).toString())
     }
+
+    /** Also of a private game. */
+    fun sgf(gameId: Long): ByteArray = ask("GET", "/games/$gameId/sgf/").also(::checkSgf)
 
     fun findPlayer(name: String): Player = synchronized(oneAtATime) { ogs.findPlayer(name) }
 
@@ -186,18 +195,19 @@ class Account(context: Context) {
     /** Those sent to the user, and by the user to someone. */
     fun directChallenges(): List<Challenge> = challenges("/me/challenges/?page_size=50", isDirect = true).first
 
-    /** Those that [player] can accept, the latest first. The site is not asked for more than some pages. */
-    fun openChallenges(player: Player, rank: Int?): List<Challenge> {
+    /** Those that anyone can accept. The site is not asked for more than some pages. */
+    fun openChallenges(): OpenChallenges {
         val found = mutableListOf<Challenge>()
         for (page in 1..CHALLENGE_PAGES) {
             val (challenges, hasNext) = challenges("/challenges/?page_size=100&page=$page", isDirect = false)
-            found += challenges.filter { it.isOpenTo(player, rank) }
+            found += challenges
             if (!hasNext) break
         }
-        return found.distinctBy { it.id }.sortedByDescending { it.id }
+        val (strange, clear) = found.distinctBy { it.id }.partition { it.terms == null }
+        return OpenChallenges(clear, strange.map { it.raw })
     }
 
-    /** With whether there is another page. What cannot be understood is left out. */
+    /** With whether there is another page. */
     private fun challenges(path: String, isDirect: Boolean): Pair<List<Challenge>, Boolean> {
         val answer = json(ask("GET", path))
         return answer.objects("results").mapNotNull { parseChallenge(it, isDirect) }.distinctBy { it.id } to !answer.isNull("next")
@@ -277,7 +287,11 @@ class Account(context: Context) {
         save("session", new)
     }
 
-    private fun forget() = settings.edit(commit = true) { clear() }
+    private fun forget() = settings.edit(commit = true) {
+        // By name, so that who listens to the changes knows, also on the older phones.
+        remove("session")
+        remove("signIn")
+    }
 
     // Encrypted settings
 

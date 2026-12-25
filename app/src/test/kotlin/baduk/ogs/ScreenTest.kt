@@ -319,34 +319,4 @@ class ScreenTest {
         waitFor("中押し勝ち")
         screenshot("list-japanese")
     }
-
-    @Test
-    fun byItselfSaysWhatToDo() {
-        scenario = ActivityScenario.launch(MainActivity::class.java)
-        rule.onNodeWithText("Open Baduk").assertDoesNotExist()
-        rule.onNodeWithText("not installed", substring = true).assertIsDisplayed()
-        rule.onNodeWithText("Licenses").performClick()
-        rule.onNodeWithText("MIT License").assertIsDisplayed()
-        rule.onNodeWithContentDescription("Back").performClick()
-        rule.onNodeWithText("Baduk OGS").assertIsDisplayed()
-        assertEquals(emptyList<String>(), site.requests)
-    }
-
-    @Test
-    fun byItselfOpensBaduk() {
-        val baduk = ComponentName("io.github.enricodelazzari.baduk", "baduk.android.MainActivity")
-        val packages = shadowOf(application.packageManager)
-        packages.addOrUpdateActivity(
-            ActivityInfo().apply {
-                packageName = baduk.packageName
-                name = baduk.className
-                exported = true
-            },
-        )
-        packages.addIntentFilterForActivity(baduk, IntentFilter(Intent.ACTION_MAIN).apply { addCategory(Intent.CATEGORY_LAUNCHER) })
-        scenario = ActivityScenario.launch(MainActivity::class.java)
-        screenshot("home")
-        rule.onNodeWithText("Open Baduk").performClick()
-        scenario!!.onActivity { assertEquals(baduk, shadowOf(it).nextStartedActivity.component) }
-    }
 }

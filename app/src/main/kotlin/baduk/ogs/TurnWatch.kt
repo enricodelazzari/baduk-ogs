@@ -11,6 +11,11 @@ import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.Resources
+import android.icu.text.MeasureFormat
+import android.icu.util.Measure
+import android.icu.util.MeasureUnit
 import androidx.core.content.edit
 import org.json.JSONObject
 import kotlin.concurrent.thread
@@ -20,24 +25,21 @@ const val TURN_NOTIFICATION = 1
 const val CHALLENGE_NOTIFICATION = 2
 const val TURN_JOB = 1
 
-/** In the intent of the notification: the game to open, or 0 for the list. */
-const val GAME_EXTRA = "game"
-
 private const val HALF_HOUR = 30 * 60 * 1000L
 private const val THREE_HOURS = 3 * 60 * 60 * 1000L
 private const val ONE_DAY = 24 * 60 * 60 * 1000L
 
-/** While the user looks at the list there is nothing to tell. */
+/** The games that Baduk is showing: there is nothing to tell. */
 @Volatile
-var isListOpen = false
+var watchedGames = emptySet<Long>()
 
-/** What is written here changes both from the screen and from the job. */
+/** What is written here changes both from Baduk and from the job. */
 private val writing = Any()
 
 /**
  * Tells the user when it is their turn and when somebody challenges them, if they want. It remembers the received
  * challenges that the user knows of and, for each game in progress:
- * - "told": the number of moves at the last turn of the user they know of, from a notification or from the screen;
+ * - "told": the number of moves at the last turn of the user they know of, from a notification or from Baduk;
  * - "isMine": whether it was their turn, and "readAt": when;
  * - "isShown": whether it is in the notification, with "opponent" and, if there is a limit, "endsAt" for its text.
  */
@@ -81,7 +83,7 @@ class TurnWatch(private val context: Context) {
         )
     }
 
-    /** The user sees these [games] on the screen; [isAll] when they are all those in progress. */
+    /** The user sees these [games] in Baduk; [isAll] when they are all those in progress. */
     fun seen(games: List<OpenGame>, player: Player, isAll: Boolean) {
         if (!isOn) return
         synchronized(writing) {
@@ -96,7 +98,7 @@ class TurnWatch(private val context: Context) {
         }
     }
 
-    /** The user sees on the screen all the [received] challenges. */
+    /** The user sees in Baduk all the [received] challenges. */
     fun seenChallenges(received: List<Challenge>) {
         if (!isOn) return
         synchronized(writing) {
@@ -110,14 +112,14 @@ class TurnWatch(private val context: Context) {
 
     /** Asks the site and tells what is new. Waits for the answers. */
     fun check(isStopped: () -> Boolean = { false }) {
-        if (!isOn || isBlocked || isListOpen) return
+        if (!isOn || isBlocked) return
         val account = Account(context)
         val read = mutableListOf<OpenGame>()
         var inProgress: Set<Long>? = null
         var received: List<Challenge>? = null
         val player = try {
             account.me().also { player ->
-                val ids = account.gamesInProgress(player)
+                val ids = account.gamesInProgress(player, withLive = false)
                 inProgress = ids.toSet()
                 val known = synchronized(writing) { load() }
                 var isAnswering = true
@@ -125,7 +127,7 @@ class TurnWatch(private val context: Context) {
                     if (isStopped()) break
                     if (!isWorthReading(known[id])) continue
                     try {
-                        read += account.game(id, player, withBoard = false)
+                        read += account.game(id).game
                     } catch (e: OgsException) {
                         // One game that cannot be read does not hide the others.
                         if (e.problem == Problem.BAD_ANSWER && e.code < 500) continue
@@ -137,7 +139,7 @@ class TurnWatch(private val context: Context) {
                 }
                 if (isAnswering && !isStopped()) {
                     try {
-                        received = account.directChallenges().filter { it.isFor(player) }
+                        received = account.directChallenges().filter { it.isFor(player) && it.terms?.isLive == false }
                     } catch (e: OgsException) {
                         if (e.problem == Problem.SIGNED_OUT) throw e
                     }
@@ -148,8 +150,8 @@ class TurnWatch(private val context: Context) {
             return
         }
         synchronized(writing) {
-            // In the meantime the user may have changed their mind, or opened the list.
-            if (!isOn || isListOpen) return
+            // In the meantime the user may have changed their mind.
+            if (!isOn) return
             val known = load()
             inProgress?.let(known.keys::retainAll)
             var isNew = false
@@ -159,6 +161,8 @@ class TurnWatch(private val context: Context) {
                 val isMine = game.isTurnOf(player.id)
                 if (!isMine) {
                     entry.put("isShown", false)
+                } else if (game.id in watchedGames) {
+                    entry.put("told", game.moves.size).put("isShown", false)
                 } else if (game.moves.size > (old?.optInt("told", -1) ?: -1)) {
                     entry.put("told", game.moves.size).put("isShown", true)
                     isNew = true
@@ -180,7 +184,9 @@ class TurnWatch(private val context: Context) {
         val single = received.singleOrNull()
         val title = if (single != null) context.getString(R.string.challenge_from, single.challenger.name)
         else context.getString(R.string.challenges_count, received.size)
-        val text = if (single != null) single.terms?.let(context.resources::summary) else received.joinToString { it.challenger.name }
+        val text = if (single != null) single.terms?.run {
+            "$width×$height · ${context.getString(if (isRanked) R.string.ranked else R.string.friendly)}"
+        } else received.joinToString { it.challenger.name }
         notify(CHALLENGE_NOTIFICATION, title, text, 0, isNew = true)
     }
 
@@ -246,7 +252,8 @@ class TurnWatch(private val context: Context) {
 
     private fun notify(id: Int, title: String, text: String?, gameId: Long, isNew: Boolean) {
         createChannel()
-        val open = openMain(context).putExtra(GAME_EXTRA, gameId)
+        // The games are there. To sign in again, or without it, this app.
+        val open = (if (Account(context).isSignedIn) openBaduk(context, gameId) else null) ?: openMain(context)
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         val notification = Notification.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_turn)
@@ -267,10 +274,29 @@ class TurnWatch(private val context: Context) {
     )
 }
 
+/** Whether the main app is there, and can use this one: the older ones cannot play. */
+enum class Baduk { MISSING, OLD, READY }
+
+private const val BADUK = "io.github.enricodelazzari.baduk"
+
+fun findBaduk(context: Context): Baduk {
+    if (context.packageManager.getLaunchIntentForPackage(BADUK) == null) return Baduk.MISSING
+    val info = context.packageManager.getApplicationInfo(BADUK, PackageManager.GET_META_DATA)
+    return if ((info.metaData?.getInt("baduk.ogs.link") ?: 0) > 0) Baduk.READY else Baduk.OLD
+}
+
+/** What opens Baduk at a game, or at the page of OGS if it is 0; null when Baduk is not [Baduk.READY]. */
+fun openBaduk(context: Context, gameId: Long): Intent? =
+    if (findBaduk(context) != Baduk.READY) null
+    else context.packageManager.getLaunchIntentForPackage(BADUK)?.addFlags(BACK_TO_TOP)?.putExtra("ogsGameId", gameId)
+
+/** With NEW_TASK alone an app that is already open would not receive the intent. */
+private const val BACK_TO_TOP = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+
 /** Opens the main screen, or goes back to it, as the icon of the app does. */
 fun openMain(context: Context): Intent =
     Intent(context, MainActivity::class.java).setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        .addFlags(BACK_TO_TOP)
 
 /** Android starts it about every half hour, when there is a network, also after a restart of the phone. */
 class TurnJob : JobService() {
@@ -295,4 +321,16 @@ class TurnJob : JobService() {
         isStopped = true
         return false
     }
+}
+
+/** The two largest units, as "3 days, 4 hr". */
+fun Resources.duration(millis: Long): String {
+    val minutes = millis / 60_000
+    val (days, hours) = minutes / (24 * 60) to minutes / 60 % 24
+    val measures = when {
+        days > 0 -> listOf(Measure(days, MeasureUnit.DAY), Measure(hours, MeasureUnit.HOUR))
+        hours > 0 -> listOf(Measure(hours, MeasureUnit.HOUR), Measure(minutes % 60, MeasureUnit.MINUTE))
+        else -> listOf(Measure(minutes, MeasureUnit.MINUTE))
+    }
+    return MeasureFormat.getInstance(configuration.locales[0], MeasureFormat.FormatWidth.SHORT).formatMeasures(*measures.toTypedArray())
 }

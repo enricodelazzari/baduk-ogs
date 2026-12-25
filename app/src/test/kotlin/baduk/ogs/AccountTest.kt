@@ -4,7 +4,6 @@ import android.app.Application
 import android.content.Context
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
-import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -112,16 +111,16 @@ class AccountTest {
         // The next one lasts so little that it is renewed at every request.
         site.life = 0
         site.accessToken = "revoked"
-        assertEquals(emptyList<Long>(), account.gamesInProgress(me))
+        assertEquals(emptyList<Long>(), account.gamesInProgress(me, withLive = false))
         assertEquals("access-3", site.requests.last().token)
         assertEquals(me, account.me())
-        account.gamesInProgress(me)
+        account.gamesInProgress(me, withLive = false)
         assertEquals("access-4", site.requests.last().token)
 
         // The site cannot renew it now, but the old one is still good: no insisting.
         site.surprises["POST /oauth2/token/"] = { throw site.error(503) }
-        account.gamesInProgress(me)
-        account.gamesInProgress(me)
+        account.gamesInProgress(me, withLive = false)
+        account.gamesInProgress(me, withLive = false)
         assertEquals(4, site.asked().count { "token" in it })
         assertTrue(account.isSignedIn)
     }
@@ -162,37 +161,13 @@ class AccountTest {
     }
 
     @Test
-    fun readsOnlyCorrespondenceGames() {
+    fun readsTheGames() {
         signIn()
         repeat(51) { site.games += FakeAccountSite.FakeGame(100L + it, "Rival") }
         site.games += FakeAccountSite.FakeGame(1, "Live", speed = "live")
         site.games += FakeAccountSite.FakeGame(2, "Team", rengo = true)
-        assertEquals((100L..150L).toList(), account.gamesInProgress(me))
-    }
-
-    @Test
-    fun knowsTheTimeLeft() {
-        fun game(clock: String, control: String, rest: String = "") = parseOpenGame(
-            JSONObject(
-                """{"id": 1, "players": {"black": {"id": 7, "username": "Me"}, "white": {"id": 8, "username": "Rival"}}, "gamedata":
-                {"phase": "play", "width": 9, "height": 9, "moves": [], "time_control": $control, $rest
-                "clock": {"current_player": 7, "last_move": 1000000, "expiration": 9000000, $clock}}}""",
-            ),
-            7,
-        )
-        val byoyomi = """"black_time": {"thinking_time": 1}, "white_time": {"thinking_time": 100, "periods": 3, "period_time": 50}"""
-        val running = game(byoyomi, """{"system": "byoyomi"}""")
-        assertEquals(7_000_000L, running.timeLeft(isBlack = true, now = 2_000_000))
-        assertEquals(0L, running.timeLeft(isBlack = true, now = 10_000_000))
-        assertEquals(250_000L, running.timeLeft(isBlack = false, now = 2_000_000))
-        assertFalse(running.isPaused)
-        // The pause stops the time; a move played in the pause gives the whole time to the other.
-        assertEquals(6_000_000L, game(byoyomi, "{}", """"paused_since": 3000000,""").timeLeft(true, 8_000_000))
-        val movedInPause = game(byoyomi, "{}", """"paused_since": 500000,""")
-        assertTrue(movedInPause.isPaused)
-        assertEquals(8_000_000L, movedInPause.timeLeft(true, 8_000_000))
-        assertEquals(60_000L, game(""""black_time": 5, "white_time": 5""", """{"system": "simple", "per_move": 60}""").timeLeft(false, 0))
-        assertNull(game(""""x": 1""", """{"system": "none"}""").timeLeft(true, 0))
+        assertEquals((100L..150L).toList(), account.gamesInProgress(me, withLive = false))
+        assertEquals((100L..150L).toList() + 1, account.gamesInProgress(me, withLive = true))
     }
 
     @Test
@@ -200,59 +175,5 @@ class AccountTest {
         assertEquals("2 days, 3 hr", context.resources.duration(51 * HOUR + 59_000))
         assertEquals("3 hr, 5 min", context.resources.duration(3 * HOUR + 5 * 60_000))
         assertEquals("0 min", context.resources.duration(0))
-    }
-
-    private fun parse(data: String, board: List<String>) = parseOpenGame(
-        JSONObject(
-            """{"id": 1, "players": {"black": {"id": 7, "username": "Me"}, "white": {"id": 8, "username": "Rival"}},
-            "gamedata": {"phase": "play", "clock": {}, $data}}""",
-        ),
-        7,
-        JSONObject("""{"last_move": {"x": 0, "y": 1}, "board": [${board.joinToString { row -> row.toList().joinToString(",", "[", "]") }}]}"""),
-    ).positions
-
-    @Test
-    fun findsTheEarlierPositions() {
-        // White captures in the corner, then a pass; the board is not square.
-        val moves = """"width": 3, "height": 2, "moves": [[0, 0, 5], [1, 0, 5, null, null], [2, 1, 5], [0, 1, 5], [-1, -1, 5]]"""
-        val positions = parse(moves, listOf("020", "201"))
-        assertEquals(6, positions.size)
-        assertEquals(true, positions[1].board[Point(0, 0)])
-        assertEquals(listOf(0, 1), positions.last().run { listOf(capturedByBlack, capturedByWhite) })
-        assertTrue(positions.last().isPass)
-
-        // Something was changed by hand: only the board of the site counts.
-        val changed = parse(moves, listOf("020", "211")).single()
-        assertEquals(true, changed.board[Point(1, 1)])
-        assertEquals(Point(0, 1), changed.lastMove)
-        assertNull(changed.capturedByBlack)
-    }
-
-    @Test
-    fun placesTheHandicap() {
-        val size = """"width": 3, "height": 3, "handicap": 2"""
-        val free = parse("""$size, "free_handicap_placement": true, "moves": [[0,0,1],[1,1,1],[2,2,1]]""", listOf("100", "010", "002"))
-        assertEquals(4, free.size)
-        val fixed = """$size, "initial_state": {"black": "aabb", "white": ""}, "initial_player": "white", "moves": [[2,2,1]]"""
-        assertEquals(2, parse(fixed, listOf("100", "010", "002")).size)
-    }
-
-    @Test
-    fun writesTheMoves() {
-        assertEquals("""{"move":"pd"}""", moveJson(Point(15, 3)))
-        assertEquals("Q16", Point(15, 3).name(19))
-        assertEquals("J1", Point(8, 8).name(9))
-        signIn()
-        site.games += FakeAccountSite.FakeGame(5, "Rival")
-        account.play(5, Point(2, 3))
-        assertEquals("""{"move":"cd"}""", site.requests.last().body)
-        assertEquals("application/json", site.requests.last().type)
-    }
-
-    @Test
-    fun strangeGamesAreErrors() {
-        for (json in listOf("{}", """{"gamedata": null}""", """{"gamedata": {"clock": {}, "width": 99, "height": 9}}""")) {
-            assertEquals(json, Problem.BAD_ANSWER, problemOf { parseOpenGame(JSONObject(json), 7) })
-        }
     }
 }

@@ -5,6 +5,7 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.app.job.JobScheduler
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.test.core.app.ApplicationProvider
 import baduk.ogs.FakeAccountSite.FakeChallenge
@@ -46,7 +47,7 @@ class TurnWatchTest {
     @Before
     fun prepare() {
         for (name in listOf("account", "turns")) context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
-        isListOpen = false
+        watchedGames = emptySet()
         site.signIn(context)
         watch.turnOn()
     }
@@ -62,7 +63,7 @@ class TurnWatchTest {
     private fun game(id: Long, opponent: String, moves: Int = 1) =
         FakeGame(id, opponent, moves = (0 until moves).map { Point(it, 5) }.toMutableList()).also { site.games += it }
 
-    private fun openList() = watch.seen(site.games.map { parseOpenGame(it.detail(), 7) }, me, isAll = true)
+    private fun openList() = watch.seen(site.games.map { GameRecord(gameDataOf(it.detail())).game }, me, isAll = true)
 
     /** Swiped away, or seen by the user, without the app knowing. */
     private fun dismiss() = manager.cancel(TURN_NOTIFICATION)
@@ -123,8 +124,24 @@ class TurnWatchTest {
         check()
         assertNull(shown)
         game.moves += Point(3, 3)
-        watch.seen(listOf(parseOpenGame(game.detail(), 7)), me, isAll = false)
+        watch.seen(listOf(GameRecord(gameDataOf(game.detail())).game), me, isAll = false)
         game.moves += Point(4, 4)
+        check()
+        assertEquals("Your turn against Ada" to null, shown)
+    }
+
+    /** Baduk is showing it. */
+    @Test
+    fun saysNothingOfAWatchedGame() {
+        val game = game(1, "Ada", moves = 2)
+        watchedGames = setOf(1)
+        check()
+        watchedGames = emptySet()
+        check()
+        assertNull(shown)
+        game.moves += listOf(Point(3, 3), Point(4, 4))
+        dismiss()
+        context.getSharedPreferences("turns", Context.MODE_PRIVATE).run { edit().putString("games", getString("games", "")!!.replace("\"isMine\":true", "\"isMine\":false")).commit() }
         check()
         assertEquals("Your turn against Ada" to null, shown)
     }
@@ -193,6 +210,7 @@ class TurnWatchTest {
 
     @Test
     fun theChallengesDoNotHideTheTurns() {
+        installBaduk(context)
         game(1, "Ada", moves = 2)
         site.challenges += FakeChallenge(3, "Bo", isDirect = true)
         site.surprises["GET /api/v1/me/challenges/"] = { throw site.error(500) }
@@ -203,9 +221,17 @@ class TurnWatchTest {
 
         // Each notification opens its own thing.
         check()
-        fun opened(id: Int) = shadowOf(shadowOf(manager).getNotification(id).contentIntent).savedIntent.getLongExtra(GAME_EXTRA, -1)
-        assertEquals(1L, opened(TURN_NOTIFICATION))
-        assertEquals(0L, opened(CHALLENGE_NOTIFICATION))
+        fun opened(id: Int) = shadowOf(shadowOf(manager).getNotification(id).contentIntent).savedIntent
+        assertEquals(1L, opened(TURN_NOTIFICATION).getLongExtra("ogsGameId", -1))
+        assertEquals(0L, opened(CHALLENGE_NOTIFICATION).getLongExtra("ogsGameId", -1))
+        assertEquals(BADUK_ACTIVITY, opened(TURN_NOTIFICATION).component)
+        val flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        assertEquals(flags, opened(TURN_NOTIFICATION).flags and flags)
+        // An older Baduk cannot show it.
+        installBaduk(context, hasLink = false)
+        site.games.single().moves += listOf(Point(5, 7), Point(5, 8))
+        check()
+        assertEquals(MainActivity::class.java.name, opened(TURN_NOTIFICATION).component!!.className)
 
         // After an error nothing else is asked.
         site.surprises["GET /api/v1/games/"] = { throw site.error(429) }
@@ -257,9 +283,6 @@ class TurnWatchTest {
         site.signIn(context)
         assertEquals(listOf("GET /api/v1/me/", list, "GET /api/v1/games/2/", challenges), check())
         assertEquals(listOf(list, "GET /api/v1/games/2/", challenges), check())
-        isListOpen = true
-        assertEquals(emptyList<String>(), check())
-        isListOpen = false
         shadowOf(manager).setNotificationsEnabled(false)
         assertEquals(emptyList<String>(), check())
     }

@@ -43,18 +43,11 @@ class FakeAccountSite {
             val clock = JSONObject().put("current_player", turn).put("last_move", now - HOUR).put("expiration", now + hoursLeft * HOUR + 30_000)
                 .put("black_time", JSONObject().put("thinking_time", 72 * 3600)).put("white_time", JSONObject().put("thinking_time", 72 * 3600))
             val data = JSONObject().put("phase", phase).put("clock", clock).put("width", size).put("height", size)
-                .put("time_control", JSONObject().put("system", "fischer")).put("komi", 6.5).put("rules", "japanese").put("handicap", 0)
+                .put("time_control", JSONObject().put("system", "fischer").put("speed", speed).put("time_increment", 86_400)).put("komi", 6.5).put("rules", "japanese").put("handicap", 0)
                 .put("moves", JSONArray(moves.map { JSONArray(listOf(it?.x ?: -1, it?.y ?: -1, 1000)) }))
                 .put("initial_state", JSONObject().put("black", "").put("white", "")).put("initial_player", "black")
             if (isPaused) data.put("paused_since", now - 2 * HOUR)
             return row().put("gamedata", data)
-        }
-
-        fun state(): JSONObject {
-            val board = Board(size, size)
-            moves.forEachIndexed { index, move -> if (move != null) board.play(move, index % 2 == 0) }
-            val rows = (0 until size).map { y -> JSONArray((0 until size).map { x -> board[Point(x, y)].let { if (it == null) 0 else if (it) 1 else 2 } }) }
-            return JSONObject().put("board", JSONArray(rows)).put("move_number", moves.size)
         }
     }
 
@@ -146,7 +139,8 @@ class FakeAccountSite {
                 JSONObject().put("results", JSONArray(rows.getOrElse(page - 1) { emptyList() }.map { it.row() }))
                     .put("next", if (page < rows.size) "https://example.com/" else JSONObject.NULL).toString()
             }
-            path.endsWith("/state/") -> game!!.state().toString()
+            path == "/api/v1/ui/config/" -> """{"user": {"id": 7}, "user_jwt": "jwt-secret"}"""
+            path.endsWith("/sgf/") -> "(;GM[1]SZ[${game!!.size}])"
             path.endsWith("/move/") -> {
                 val move = JSONObject(request.body!!).getString("move")
                 play(game!!, Point(move[0] - 'a', move[1] - 'a'))

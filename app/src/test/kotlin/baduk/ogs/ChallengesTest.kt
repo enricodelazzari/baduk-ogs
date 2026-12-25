@@ -13,7 +13,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 
 /** What goes to the site, and how what comes from it is understood. */
@@ -59,7 +58,7 @@ class ChallengesTest {
         val terms = challenge.terms!!
         assertEquals("open-1", challenge.key)
         assertEquals(1001L, challenge.gameId)
-        assertEquals(20, challenge.challengerRank)
+        assertEquals(20, challenge.challenger.rank)
         assertEquals(6.5, terms.komi!!, 0.0)
         assertEquals(2, terms.handicap)
         assertTrue(terms.isPrivate && terms.isPausedOnWeekends && !terms.isAnalysisDisabled && !terms.isRanked)
@@ -72,7 +71,7 @@ class ChallengesTest {
     @Test
     fun leavesOutWhatItCannotPlay() {
         assertNull(open { put("rengo", true) })
-        assertNull(open { put("time_control_parameters", """{"system": "fischer", "speed": "blitz", "time_increment": 5}""") })
+        assertTrue(open { put("time_control_parameters", """{"system": "fischer", "speed": "blitz", "time_increment": 5}""") }!!.terms!!.isLive)
         assertNull(parseChallenge(JSONObject(), isDirect = false))
         for (edit in listOf<JSONObject.() -> Unit>(
             { remove("time_control_parameters") }, { put("time_control_parameters", "?") }, { put("time_control_parameters", JSONObject.NULL) },
@@ -126,49 +125,31 @@ class ChallengesTest {
     }
 
     @Test
-    fun saysTheRanks() {
-        assertEquals(listOf("30 kyu", "1 kyu", "1 dan", "9 dan"), listOf(0, 29, 30, 45).map(context.resources::rank))
+    fun knowsTheRanks() {
         assertEquals(18, parseRank(JSONObject("""{"ranking": 18.97, "ratings": {"overall": {"deviation": 62.8}}}""")))
         assertNull(parseRank(JSONObject("""{"ranking": 18.97, "ratings": {"overall": {"deviation": 350}}}""")))
         assertNull(parseRank(JSONObject("""{"ranking": null}""")))
-    }
-
-    @Test
-    fun saysHowTheClockWorks() {
-        val day = 86_400L
-        fun text(time: TimeRule) = context.resources.timeText(time)
-        assertEquals("3 days at the start, each move adds 1 day, at most 7 days", text(TimeRule("fischer", 3 * day, day, 7 * day)))
-        assertEquals("3 days at the start, each move adds 1 day, 12 hours", text(TimeRule("fischer", 3 * day, day * 3 / 2)))
-        assertEquals("1 day, then byo-yomi: 5 × 12 hours", text(TimeRule("byoyomi", day, day / 2, count = 5)))
-        assertEquals("1 day, then 2 days for every 10 moves", text(TimeRule("canadian", day, 2 * day, count = 10)))
-        assertEquals("2 days for each move", text(TimeRule("simple", step = 2 * day)))
-        assertEquals("28 days for the whole game", text(TimeRule("absolute", 28 * day)))
-        assertEquals("No time limit", text(TimeRule("none")))
-        RuntimeEnvironment.setQualifiers("it")
-        assertEquals(
-            "3 giorni all'inizio, ogni mossa aggiunge 1 giorno, al massimo 7 giorni",
-            context.resources.timeText(TimeRule("fischer", 3 * day, day, 7 * day)),
-        )
     }
 
     /** With the numbers of challenges that were really open on OGS. */
     @Test
     fun understandsEveryClockOfOgs() {
         val clocks = mapOf(
-            """"system": "simple", "per_move": 43200""" to "12 hours for each move",
+            """"system": "simple", "per_move": 43200""" to listOf<Any>("simple", 0L, 43_200L, 0L, 0),
             """"system": "fischer", "initial_time": 259200, "max_time": 604800, "time_increment": 86400""" to
-                "3 days at the start, each move adds 1 day, at most 7 days",
-            """"system": "byoyomi", "main_time": 604800, "period_time": 86400, "periods": 5""" to "7 days, then byo-yomi: 5 × 1 day",
+                listOf<Any>("fischer", 259_200L, 86_400L, 604_800L, 0),
+            """"system": "byoyomi", "main_time": 604800, "period_time": 86400, "periods": 5""" to listOf<Any>("byoyomi", 604_800L, 86_400L, 0L, 5),
             """"system": "canadian", "main_time": 259200, "period_time": 432000, "stones_per_period": 10""" to
-                "3 days, then 5 days for every 10 moves",
-            """"system": "none"""" to "No time limit",
+                listOf<Any>("canadian", 259_200L, 432_000L, 0L, 10),
+            """"system": "absolute", "total_time": 600""" to listOf<Any>("absolute", 600L, 0L, 0L, 0),
+            """"system": "none"""" to listOf<Any>("none", 0L, 0L, 0L, 0),
         )
-        for ((clock, words) in clocks) {
+        for ((clock, expected) in clocks) {
             val terms = open {
                 put("time_control_parameters", """{"speed": "correspondence", "pause_on_weekends": true, $clock}""")
                 put("width", 17).put("height", 17).put("rules", "nz").put("handicap", -1)
             }!!.terms!!
-            assertEquals(words, context.resources.timeText(terms.time))
+            assertEquals(expected, terms.time.run { listOf(system, main, step, max, count) })
         }
     }
 
@@ -181,7 +162,7 @@ class ChallengesTest {
             val _ = answer(request)
             JSONObject().put("next", "https://example.com/").put("results", JSONArray(listOf(FakeChallenge(3, "Ada").json()))).toString().toByteArray()
         }
-        assertEquals(listOf(3L), Account(context).openChallenges(me, null).map { it.id })
+        assertEquals(listOf(3L), Account(context).openChallenges().challenges.map { it.id })
         assertEquals(5, site.asked().size)
     }
 }

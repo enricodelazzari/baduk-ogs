@@ -21,8 +21,8 @@ android {
         applicationId = "io.github.enricodelazzari.baduk.ogs"
         minSdk = 26
         targetSdk = 36
-        versionCode = releaseCode?.toInt() ?: 3
-        versionName = releaseVersion ?: "0.3"
+        versionCode = releaseCode?.toInt() ?: 4
+        versionName = releaseVersion ?: "0.4"
         // It is public, not a secret; see README.md.
         val ogsClientId = providers.gradleProperty("ogsClientId").getOrElse("")
         buildConfigField("String", "OGS_CLIENT_ID", "\"$ogsClientId\"")
@@ -50,6 +50,7 @@ android {
     androidResources.generateLocaleConfig = true
 
     buildFeatures {
+        aidl = true
         buildConfig = true
         compose = true
     }
@@ -61,10 +62,12 @@ dependencies {
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.material3)
     implementation(libs.activity.compose)
+    implementation(libs.okhttp)
 
     debugImplementation(libs.compose.ui.test.manifest)
     testImplementation(platform(libs.compose.bom))
     testImplementation(libs.compose.ui.test.junit4)
     testImplementation(libs.junit)
+    testImplementation(libs.mockwebserver)
     testImplementation(libs.robolectric)
 }

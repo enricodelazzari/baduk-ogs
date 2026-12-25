@@ -12,7 +12,8 @@ import java.net.URLEncoder
 import java.time.Instant
 import java.time.format.DateTimeParseException
 
-data class Player(val id: Long, val name: String)
+/** The [rank] starts from 0, which is 30 kyu; null when it is not known. */
+data class Player(val id: Long, val name: String, val rank: Int? = null)
 
 /** A finished game, as its player sees it. */
 data class Game(
@@ -30,23 +31,31 @@ data class Game(
 
 class GamePage(val games: List<Game>, val hasNext: Boolean)
 
-/** What can go wrong, in words for the user. */
-enum class Problem(@param:StringRes val message: Int) {
+/** What can go wrong, in words for the user where this app shows it. Baduk knows the names: see LINK.md. */
+enum class Problem(@param:StringRes val message: Int = R.string.bad_answer) {
     NO_PLAYER(R.string.no_player),
     NO_CONNECTION(R.string.no_connection),
-    BAD_ANSWER(R.string.bad_answer),
+    BAD_ANSWER,
     TOO_MANY_REQUESTS(R.string.too_many_requests),
-
-    /** Something was sent, but it is not known whether it was received. */
-    NO_ANSWER(R.string.no_answer),
-    REFUSED(R.string.move_refused),
-    NOT_RECEIVED(R.string.move_not_received),
-    CHALLENGE_REFUSED(R.string.challenge_refused),
-    CHALLENGE_NOT_RECEIVED(R.string.challenge_not_received),
-    CHALLENGE_TAKEN(R.string.challenge_taken),
-    YOURSELF(R.string.yourself),
     SIGN_IN_FAILED(R.string.sign_in_failed),
     SIGNED_OUT(R.string.signed_out),
+
+    /** Something was sent, but it is not known whether it was received. */
+    NO_ANSWER,
+    MOVE_REFUSED,
+
+    /** Like the next one but for challenges, it can be sent again. */
+    MOVE_NOT_RECEIVED,
+    CHALLENGE_NOT_RECEIVED,
+    CHALLENGE_REFUSED,
+    CHALLENGE_TAKEN,
+    YOURSELF,
+
+    /** OGS does not recognize the user for live games. */
+    LIVE_UNAVAILABLE,
+
+    /** Its SGF is not given: OGS forbids computer help. */
+    NOT_FINISHED,
 }
 
 /** The [details] are technical, and not translated; [code] is what the site answered, or 0. */
@@ -76,16 +85,16 @@ class Ogs(private val get: (String) -> ByteArray = ::httpGet) {
         return GamePage(answer.objects("results").mapNotNull { parseGame(it, player.id) }, hasNext = !answer.isNull("next"))
     }
 
-    fun sgf(gameId: Long): ByteArray {
-        val sgf = get("$API/games/$gameId/sgf/")
-        // For example a page that says that the site is closed.
-        if (!sgf.decodeToString().trimStart('\uFEFF', ' ', '\r', '\n', '\t').startsWith("(")) {
-            throw OgsException(Problem.BAD_ANSWER, "Not an SGF")
-        }
-        return sgf
-    }
+    fun sgf(gameId: Long): ByteArray = get("$API/games/$gameId/sgf/").also(::checkSgf)
 
     private fun json(url: String): JSONObject = get(url).let { parsing { JSONObject(it.decodeToString()) } }
+}
+
+fun checkSgf(sgf: ByteArray) {
+    // For example a page that says that the site is closed.
+    if (!sgf.decodeToString().trimStart('\uFEFF', ' ', '\r', '\n', '\t').startsWith("(")) {
+        throw OgsException(Problem.BAD_ANSWER, "Not an SGF")
+    }
 }
 
 /** The games to be left out are null: those not finished, not square, or in which the player is not one of the two. */
@@ -149,7 +158,7 @@ fun httpSend(request: Request): ByteArray {
         connection.connectTimeout = TIMEOUT_MILLIS
         connection.readTimeout = TIMEOUT_MILLIS
         connection.instanceFollowRedirects = isPublic
-        connection.setRequestProperty("User-Agent", "Baduk-OGS/${BuildConfig.VERSION_NAME}")
+        connection.setRequestProperty("User-Agent", USER_AGENT)
         request.token?.let { connection.setRequestProperty("Authorization", "Bearer $it") }
         val body = request.body?.toByteArray()
         if (body != null) {
@@ -199,6 +208,7 @@ private fun readAll(input: InputStream): ByteArray {
 }
 
 const val SITE = "https://online-go.com"
+const val USER_AGENT = "Baduk-OGS/${BuildConfig.VERSION_NAME}"
 private const val API = "$SITE/api/v1"
 private const val TIMEOUT_MILLIS = 20_000
 const val MAX_BYTES = 2 * 1024 * 1024
