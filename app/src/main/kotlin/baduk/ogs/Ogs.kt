@@ -48,6 +48,7 @@ enum class Problem(@param:StringRes val message: Int = R.string.bad_answer) {
     MOVE_NOT_RECEIVED,
     CHALLENGE_NOT_RECEIVED,
     CHALLENGE_REFUSED,
+    CHAT_REFUSED,
     CHALLENGE_TAKEN,
     YOURSELF,
 

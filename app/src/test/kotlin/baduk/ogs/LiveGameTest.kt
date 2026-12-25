@@ -25,8 +25,22 @@ class LiveGameTest {
 
     private class World(val live: LiveWorld, val site: FakeAccountSite, context: Application) {
         val told = mutableListOf<LiveGame>()
+        val news = mutableListOf<ChatNews>()
+
+        /** What Baduk shows, from what it was told. */
+        val shown: List<String>
+            get() {
+                val lines = linkedMapOf<String, ChatLine>()
+                for (part in news) {
+                    if (part.isWhole) lines.clear()
+                    for (line in part.lines) lines[line.id] = line
+                    lines -= part.removed.toSet()
+                }
+                return lines.values.map { "${it.kind} ${it.player.name}: ${it.text}" }
+            }
         val game = LiveGame(
             5, Player(7, "Me"), Account(context), live.connection, live.test.backgroundScope, StandardTestDispatcher(live.test.testScheduler),
+            { _, chat -> news += chat },
         ) { told += it }
         val fake get() = live.live
         val moves get() = game.game!!.moves
@@ -74,7 +88,7 @@ class LiveGameTest {
 
     @Test
     fun followsTheGame() = world(2 to 2, 6 to 6) {
-        assertEquals(JSONObject().put("game_id", 5).put("chat", false).toString(), fake.last("game/connect").toString())
+        assertEquals(JSONObject().put("game_id", 5).put("chat", true).toString(), fake.last("game/connect").toString())
         game.game!!.run {
             assertEquals(listOf(Player(7, "Me", 22), Player(8, "Ada", 20)), listOf(black, white))
             assertTrue(isLive && isRanked && isTurnOf(7) && isCancellable)
@@ -284,6 +298,7 @@ class LiveGameTest {
 
     @Test
     fun aGuestOnlyWatches() = world(2 to 2, 6 to 6, isOpen = false) {
+        fake.chats[5] = mutableListOf(chatLine("a", "Hi"))
         fake.userId = -9
         live.open()
         game.start()
@@ -295,6 +310,159 @@ class LiveGameTest {
     }
 
     /** A game of correspondence goes on without the socket. */
+    private val hello = Act.Chat(" Hello! ", null)
+    private fun World.countSent() = fake.names().count { it == "game/chat" }
+
+    @Test
+    fun writesInTheChat() = world(2 to 2, 6 to 6) {
+        assertTrue(game.canChat)
+        assertEquals(listOf(true), news.map { it.isWhole })
+        val before = told.size
+        assertEquals("done", actNow(hello))
+        assertEquals("""{"game_id":5,"type":"main","move_number":2,"body":"Hello!"}""", fake.last("game/chat").toString())
+        fake.write(5, chatLine("a", "Hi"))
+        live.pass(100)
+        assertEquals(listOf("main Me: Hello!", "main Ada: Hi"), shown)
+        assertEquals(listOf(true, false, false), news.map { it.isWhole })
+        // The game is not told again for a line.
+        assertEquals(before, told.size)
+        assertEquals("done", actNow(Act.Chat("Hello!", 1)))
+        assertEquals(1, fake.last("game/chat").getInt("move_number"))
+        for (text in listOf("", " \n\u202e ", "x".repeat(301))) assertEquals("CHAT_REFUSED", actNow(Act.Chat(text, null)))
+        assertEquals(2, countSent())
+        assertEquals("done", actNow(Act.Chat("x".repeat(300), null)))
+    }
+
+    @Test
+    fun aLineIsSentOnce() = world(2 to 2, 6 to 6) {
+        // The same words, from before, are not the answer.
+        fake.write(5, chatLine("old", "Hello!", by = 7))
+        // It arrives, but the connection falls.
+        fake.surprises["game/chat"] = {
+            fake.chats[5]!! += chatLine("new", "Hello!", by = 7)
+            fake.drop()
+        }
+        val result = act(hello)
+        live.pass(500)
+        assertFalse(result.isCompleted)
+        live.pass(2_000)
+        assertEquals("done", result.getCompleted())
+        assertEquals(listOf("main Me: Hello!", "main Me: Hello!"), shown)
+        assertTrue(news.last().isWhole)
+
+        // It is lost: no one knows, and it is not sent again.
+        fake.surprises["game/chat"] = { fake.drop() }
+        val lost = act(hello)
+        live.pass(10_000)
+        assertEquals("NO_ANSWER", lost.getCompleted())
+        assertEquals(2, countSent())
+        assertEquals(2, shown.size)
+
+        // It arrives and nothing says so: the chat is asked again, on the same connection.
+        val number = live.connection.number
+        fake.surprises["game/chat"] = { fake.chats[5]!! += chatLine("quiet", "Hello!", by = 7) }
+        val quiet = act(hello)
+        live.pass(12_000)
+        assertEquals("done", quiet.getCompleted())
+        assertEquals(number, live.connection.number)
+        assertEquals(3, countSent())
+        assertEquals(3, shown.size)
+    }
+
+    @Test
+    fun saysWhyALineIsRefused() = world(2 to 2, 6 to 6) {
+        fake.surprises["game/chat"] = { fake.answer(it, null, JSONObject().put("message", "You cannot chat")) }
+        assertEquals("CHAT_REFUSED", actNow(hello))
+        fake.surprises["game/chat"] = { fake.event("game/5/error", "Muted") }
+        assertEquals("CHAT_REFUSED", actNow(hello))
+        assertEquals(emptyList<String>(), shown)
+        // A move does not wait for a line.
+        fake.surprises["game/chat"] = {}
+        val slow = act(hello)
+        live.pass(100)
+        assertEquals("done", actNow(mine))
+        assertFalse(slow.isCompleted)
+        live.pass(12_000)
+        assertEquals("NO_ANSWER", slow.getCompleted())
+    }
+
+    @Test
+    fun theSiteTakesLinesAway() = world(2 to 2, 6 to 6) {
+        for (id in listOf("a", "b", "c")) fake.write(5, chatLine(id, id))
+        live.pass(100)
+        event("chat/remove", JSONObject().put("game_id", 5).put("chat_ids", JSONArray(listOf("a", "unknown"))))
+        assertEquals(listOf("a"), news.last().removed)
+        assertEquals(listOf("main Ada: b", "main Ada: c"), shown)
+        // The same line, corrected.
+        event("chat", chatLine("b", "B"))
+        assertEquals(listOf("main Ada: B", "main Ada: c"), shown)
+        event("reset-chats", null)
+        assertEquals(emptyList<String>(), shown)
+        assertTrue(news.last().isWhole)
+        val size = news.size
+        for ((name, data) in listOf("chat" to null, "chat" to 5, "chat" to JSONObject(), "chat/remove" to null, "chat/remove" to 5)) event(name, data)
+        assertEquals(size, news.size)
+    }
+
+    @Test
+    fun aNewConnectionTellsTheChatAgain() = world(2 to 2, 6 to 6) {
+        for (id in listOf("a", "b")) fake.write(5, chatLine(id, id))
+        live.pass(100)
+        fake.drop()
+        // One went away and one came in the meantime.
+        fake.chats[5]!!.run { removeAt(0); add(chatLine("c", "c")) }
+        live.pass(2_000)
+        assertEquals(listOf("main Ada: b", "main Ada: c"), shown)
+        assertTrue(news.last().isWhole)
+        game.tell()
+        assertEquals(listOf("b", "c"), news.last().run { check(isWhole); lines.map { it.id } })
+        // Only the last ones.
+        for (number in 1..600) fake.event("game/5/chat", chatLine("$number", "$number"))
+        live.pass(100)
+        game.tell()
+        assertEquals(500, news.last().lines.size)
+        assertEquals("600", news.last().lines.last().id)
+    }
+
+    /** The site sends all of these to who plays, also what a program thinks of the game. */
+    @Test
+    fun hidesWhatIsNotForWhoPlays() = world(2 to 2, 6 to 6) {
+        val analysis = JSONObject().put("type", "analysis").put("name", "Win rate: 90%").put("moves", "cn")
+        fake.write(5, chatLine("1", "My plan", by = 7, channel = "malkovich"))
+        fake.write(5, chatLine("2", "Their plan", channel = "malkovich"))
+        fake.write(5, chatLine("3", analysis, channel = "malkovich"))
+        fake.write(5, chatLine("4", "Black is ahead", by = 9, channel = "spectator"))
+        fake.write(5, chatLine("5", "Secret", by = 9, channel = "hidden"))
+        fake.write(5, chatLine("6", analysis))
+        live.pass(100)
+        assertEquals(listOf("malkovich Me: My plan", "other Ada: "), shown)
+        fake.finish(5, "Resignation", 8)
+        live.pass(100)
+        assertEquals(
+            listOf("malkovich Me: My plan", "malkovich Ada: Their plan", "main Zoe: Black is ahead", "other Ada: "), shown,
+        )
+    }
+
+    @Test
+    fun cleansTheLines() {
+        fun text(body: Any?) = parseChatLine(chatLine("a", body))!!.text
+        assertEquals("one two three", text(" one\ntwo\u0000\t\u2028three "))
+        assertEquals("abc", text("a\u202eb\u2066c\u200f\ufeff"))
+        assertEquals("\ud83d\udc68\u200d\ud83d\udc69", text("\ud83d\udc68\u200d\ud83d\udc69"))
+        assertEquals("a".repeat(1000) + "…", text("a".repeat(5000)))
+        assertEquals("a".repeat(999) + "…", text("a".repeat(999) + "\ud83d\udc68"))
+        assertEquals("Good luck", text(JSONObject("""{"type": "translated", "en": "Good luck", "xx": "?"}""")))
+        for (body in listOf(null, 5, JSONObject(), JSONArray(), JSONObject("""{"type": "review", "review_id": 3}"""))) {
+            assertEquals("", text(body))
+            assertEquals("other", parseChatLine(chatLine("a", body))!!.kind)
+        }
+        val line = parseChatLine(chatLine("a", "Hi").apply { getJSONObject("line").put("username", "A\u202eda").put("move_number", JSONObject.NULL) })!!
+        assertEquals(Player(8, "Ada", 20), line.player)
+        assertEquals(1_770_000_000_000, line.at)
+        assertNull(line.moveNumber)
+        assertNull(parseChatLine(JSONObject().put("line", JSONObject())))
+    }
+
     @Test
     fun hasAReserve() = world(speed = "correspondence", isOpen = false) {
         val game = FakeAccountSite.FakeGame(5, "Ada", moves = mutableListOf(Point(2, 2), Point(6, 6))).also { site.games += it }

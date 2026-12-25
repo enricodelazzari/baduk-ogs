@@ -197,9 +197,19 @@ class AccountScreenTest {
             TurnWatch(application).isOn
         }
         switch.assertIsOn()
+        val chat = rule.onNodeWithText("Avvisami quando l'avversario mi scrive").performScrollTo()
+        chat.assertIsOff().performClick()
+        rule.waitUntil(5_000) {
+            rule.waitForIdle()
+            TurnWatch(application).isChatOn
+        }
+        chat.assertIsOn()
         screenshot("account-dark-it")
         switch.performClick().assertIsOff()
         assertFalse(TurnWatch(application).isOn)
+        // It does not turn the other one off.
+        chat.assertIsOn().performClick().assertIsOff()
+        assertFalse(TurnWatch(application).isChatOn)
         shadowOf(application.getSystemService(NotificationManager::class.java)).setNotificationsEnabled(false)
         switch.performClick()
         waitFor("Apri le impostazioni")

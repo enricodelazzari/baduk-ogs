@@ -407,8 +407,16 @@ class LinkTest {
         assertTrue(call("notifications", """{"on": true}""").getBoolean("on"))
         assertTrue(TurnWatch(context).isOn)
         assertFalse(call("notifications", """{"on": false}""").getBoolean("on"))
+        // Each one by itself.
+        assertTrue(call("notifications", """{"chat": true}""").run { getBoolean("chat") && !getBoolean("on") })
+        assertTrue(call("notifications", """{"on": false}""").getBoolean("chat"))
+        call("signOut")
+        assertFalse(TurnWatch(context).isChatOn)
+        assertEquals("SIGNED_OUT", problem("notifications", """{"chat": true}"""))
+        site.signIn(context)
         shadowOf(context.getSystemService(NotificationManager::class.java)).setNotificationsEnabled(false)
-        assertEquals("""{"on":false,"permitted":false}""", call("notifications", """{"on": true}""").toString())
+        assertFalse(call("notifications", """{"chat": true}""").getBoolean("chat"))
+        assertEquals("""{"on":false,"permitted":false,"chat":false}""", call("notifications", """{"on": true}""").toString())
     }
 
     /** What the user has seen in Baduk is not told. */
@@ -418,6 +426,36 @@ class LinkTest {
         site.challenges += FakeChallenge(4, "Dan", isDirect = true)
         call("notifications", """{"on": true}""")
         call("overview")
+        TurnWatch(context).check()
+        assertEquals(0, shadowOf(context.getSystemService(NotificationManager::class.java)).size())
+    }
+
+    @Test
+    fun talksDuringAGame() {
+        live.games[103] = gameData(103, "correspondence", at = System.currentTimeMillis(), 2 to 2, 6 to 6)
+        live.chats[103] = mutableListOf(chatLine("a", "Hi"), chatLine("b", "Look", by = 9, channel = "spectator"))
+        call("notifications", """{"chat": true}""")
+        call("watchGame", """{"id": 103}""")
+        assertTrue(next("game") { it.getBoolean("canChat") }.getBoolean("canChat"))
+        val whole = next("chat") { it.getJSONArray("lines").length() > 0 }
+        assertLike("chat", whole)
+        assertTrue(whole.getBoolean("isWhole"))
+        whole.list("lines").single().run {
+            assertTrue(getBoolean("isOpponent") && !getBoolean("isOwn"))
+            assertEquals(1_770_000_000_000, getLong("at"))
+        }
+        assertEquals("{}", call("act", """{"id": 103, "kind": "chat", "text": "Hello!", "moveNumber": 2}""").toString())
+        next("chat") { !it.getBoolean("isWhole") }.list("lines").single().run {
+            assertEquals("Hello!", getString("text"))
+            assertTrue(getBoolean("isOwn"))
+        }
+        assertEquals("CHAT_REFUSED", problem("act", """{"id": 103, "kind": "chat", "text": " "}"""))
+
+        // What Baduk was told is not told again when the game is no longer on the screen.
+        site.games += FakeGame(103, "Ada", moves = mutableListOf(Point(2, 2)))
+        live.write(103, chatLine("c", "Nice move", at = System.currentTimeMillis() / 1000 + 60))
+        next("chat") { it.toString().contains("Nice move") }
+        call("unwatchGame", """{"id": 103}""")
         TurnWatch(context).check()
         assertEquals(0, shadowOf(context.getSystemService(NotificationManager::class.java)).size())
     }

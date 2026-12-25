@@ -21,9 +21,17 @@ import org.json.JSONObject
 import kotlin.concurrent.thread
 
 private const val CHANNEL = "turns"
+private const val CHAT_CHANNEL = "chat"
 const val TURN_NOTIFICATION = 1
 const val CHALLENGE_NOTIFICATION = 2
+
+/** One for each game, whose number is the tag. */
+const val CHAT_NOTIFICATION = 3
 const val TURN_JOB = 1
+
+/** How many of the unread lines are in a notification, and how much of each. */
+private const val SHOWN_LINES = 5
+private const val SHOWN_LENGTH = 200
 
 private const val HALF_HOUR = 30 * 60 * 1000L
 private const val THREE_HOURS = 3 * 60 * 60 * 1000L
@@ -37,11 +45,16 @@ var watchedGames = emptySet<Long>()
 private val writing = Any()
 
 /**
- * Tells the user when it is their turn and when somebody challenges them, if they want. It remembers the received
+ * Tells the user when it is their turn and when somebody challenges them, if they want, and, if they want it too, what
+ * their opponents write; Baduk tells it for the games that it is showing. It remembers the received
  * challenges that the user knows of and, for each game in progress:
  * - "told": the number of moves at the last turn of the user they know of, from a notification or from Baduk;
  * - "isMine": whether it was their turn, and "readAt": when;
  * - "isShown": whether it is in the notification, with "opponent" and, if there is a limit, "endsAt" for its text.
+ *
+ * Of the chats, never what is written there: when the user switched them on and, for each game:
+ * - "seenAt": the time of the last line they know of, "toldAt": of the last one in a notification;
+ * - "isTurn": whether the notification also says that it is their turn.
  */
 class TurnWatch(private val context: Context) {
 
@@ -56,23 +69,49 @@ class TurnWatch(private val context: Context) {
         get() = !notifications.areNotificationsEnabled() ||
             notifications.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE
 
+    val isChatOn get() = settings.contains("chatSince")
+    val isChatBlocked
+        get() = !notifications.areNotificationsEnabled() ||
+            notifications.getNotificationChannel(CHAT_CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE
+
     fun turnOn() {
-        createChannel()
+        createChannels()
         settings.edit(commit = true) { putBoolean("isOn", true) }
         schedule(isSignedIn = true)
     }
 
     /** Also forgets the games. */
     fun turnOff() {
-        synchronized(writing) { settings.edit(commit = true) { clear() } }
-        schedule(isSignedIn = false)
+        synchronized(writing) { settings.edit(commit = true) { for (name in listOf("isOn", "games", "challenges")) remove(name) } }
+        if (!isChatOn) schedule(isSignedIn = false)
         notifications.cancel(TURN_NOTIFICATION)
         notifications.cancel(CHALLENGE_NOTIFICATION)
     }
 
+    /** What was written before switching it on is not told. */
+    fun turnChat(isWanted: Boolean) {
+        if (isWanted == isChatOn) return
+        createChannels()
+        synchronized(writing) {
+            settings.edit(commit = true) {
+                remove("chats")
+                if (isWanted) putLong("chatSince", System.currentTimeMillis()) else remove("chatSince")
+            }
+        }
+        if (isWanted) return schedule(isSignedIn = true)
+        if (!isOn) schedule(isSignedIn = false)
+        for (shown in notifications.activeNotifications) if (shown.id == CHAT_NOTIFICATION) notifications.cancel(shown.tag, shown.id)
+    }
+
+    /** The user has signed out. */
+    fun forget() {
+        turnChat(false)
+        turnOff()
+    }
+
     /** Scheduling again would make the half hour start again. */
     fun schedule(isSignedIn: Boolean) {
-        if (!isOn || !isSignedIn) return jobs.cancel(TURN_JOB)
+        if (!isOn && !isChatOn || !isSignedIn) return jobs.cancel(TURN_JOB)
         if (jobs.getPendingJob(TURN_JOB) != null) return
         jobs.schedule(
             JobInfo.Builder(TURN_JOB, ComponentName(context, TurnJob::class.java))
@@ -107,13 +146,38 @@ class TurnWatch(private val context: Context) {
         }
     }
 
+    /** Baduk shows these [lines] of a game. */
+    fun seenChat(gameId: Long, lines: List<ChatLine>) {
+        if (!isChatOn) return
+        synchronized(writing) {
+            val known = loadChats()
+            val seenAt = maxOf(seenAt(known[gameId]), lines.maxOfOrNull { it.at } ?: 0)
+            known[gameId] = JSONObject().put("seenAt", seenAt).put("toldAt", maxOf(seenAt, known[gameId]?.optLong("toldAt") ?: 0))
+            saveChats(known)
+            notifications.cancel("$gameId", CHAT_NOTIFICATION)
+        }
+    }
+
+    private fun seenAt(chat: JSONObject?) = chat?.optLong("seenAt") ?: settings.getLong("chatSince", 0)
+
+    private fun loadChats(): MutableMap<Long, JSONObject> {
+        val json = JSONObject(settings.getString("chats", null) ?: "{}")
+        return json.keys().asSequence().associateTo(mutableMapOf()) { it.toLong() to json.getJSONObject(it) }
+    }
+
+    private fun saveChats(known: Map<Long, JSONObject>) =
+        settings.edit(commit = true) { putString("chats", JSONObject(known.mapKeys { "${it.key}" }).toString()) }
+
     private fun saveChallenges(received: List<Challenge>) =
         settings.edit(commit = true) { putStringSet("challenges", received.map { "${it.id}" }.toSet()) }
 
     /** Asks the site and tells what is new. Waits for the answers. */
     fun check(isStopped: () -> Boolean = { false }) {
-        if (!isOn || isBlocked) return
+        val isTurnWanted = isOn && !isBlocked
+        val isChatWanted = isChatOn && !isChatBlocked
+        if (!isTurnWanted && !isChatWanted) return
         val account = Account(context)
+        var chats = emptyMap<Long, ChattedGame>()
         val read = mutableListOf<OpenGame>()
         var inProgress: Set<Long>? = null
         var received: List<Challenge>? = null
@@ -121,11 +185,17 @@ class TurnWatch(private val context: Context) {
             account.me().also { player ->
                 val ids = account.gamesInProgress(player, withLive = false)
                 inProgress = ids.toSet()
+                val unwatched = ids - watchedGames
+                if (isChatWanted && unwatched.isNotEmpty() && !isStopped()) chats = readChats(account::liveIdentity, player, unwatched)
+                if (!isTurnWanted) return@also
                 val known = synchronized(writing) { load() }
                 var isAnswering = true
                 for (id in ids) {
                     if (isStopped()) break
-                    if (!isWorthReading(known[id])) continue
+                    // The socket has already told it.
+                    val chatted = chats[id]
+                    if (chatted != null) read += chatted.game
+                    if (chatted != null || !isWorthReading(known[id])) continue
                     try {
                         read += account.game(id).game
                     } catch (e: OgsException) {
@@ -151,28 +221,80 @@ class TurnWatch(private val context: Context) {
         }
         synchronized(writing) {
             // In the meantime the user may have changed their mind.
-            if (!isOn) return
-            val known = load()
-            inProgress?.let(known.keys::retainAll)
-            var isNew = false
-            for (game in read) {
-                val old = known[game.id]
-                val entry = entry(game, player, old)
-                val isMine = game.isTurnOf(player.id)
-                if (!isMine) {
-                    entry.put("isShown", false)
-                } else if (game.id in watchedGames) {
-                    entry.put("told", game.moves.size).put("isShown", false)
-                } else if (game.moves.size > (old?.optInt("told", -1) ?: -1)) {
-                    entry.put("told", game.moves.size).put("isShown", true)
-                    isNew = true
-                }
-                known[game.id] = entry
-            }
-            save(known)
-            show(known, isNew)
-            received?.let(::tellChallenges)
+            val newLines = if (isChatOn) chats.filter { (id, chat) -> hasNewLines(id, chat, player) }.keys else emptySet()
+            val newTurns = if (isOn && isTurnWanted) tellTurns(read, inProgress, player, newLines) else emptySet()
+            if (isOn && isTurnWanted) received?.let(::tellChallenges)
+            if (isChatOn) tellChats(chats, inProgress.orEmpty(), player, newTurns)
         }
+    }
+
+    /** Returns the games with a new turn that are also in [newLines]: the notification of the chat says it. */
+    private fun tellTurns(read: List<OpenGame>, inProgress: Set<Long>?, player: Player, newLines: Set<Long>): Set<Long> {
+        val both = mutableSetOf<Long>()
+        val known = load()
+        inProgress?.let(known.keys::retainAll)
+        var isNew = false
+        for (game in read) {
+            val old = known[game.id]
+            val entry = entry(game, player, old)
+            val isMine = game.isTurnOf(player.id)
+            if (!isMine) {
+                entry.put("isShown", false)
+            } else if (game.id in watchedGames) {
+                entry.put("told", game.moves.size).put("isShown", false)
+            } else if (game.moves.size > (old?.optInt("told", -1) ?: -1)) {
+                val isInChat = game.id in newLines
+                entry.put("told", game.moves.size).put("isShown", !isInChat)
+                if (isInChat) both += game.id else isNew = true
+            }
+            known[game.id] = entry
+        }
+        save(known)
+        show(known, isNew)
+        return both
+    }
+
+    /** What the opponent wrote and the user does not know of. Whoever wrote after a line has read it. */
+    private fun unread(chat: ChattedGame, player: Player, since: Long): List<ChatLine> {
+        val seenAt = maxOf(since, chat.lines.filter { it.player.id == player.id }.maxOfOrNull { it.at } ?: 0)
+        return chat.lines.filter {
+            it.kind == "main" && it.text.isNotEmpty() && it.at > seenAt && it.player.id != player.id && chat.game.isBlack(it.player.id) != null
+        }
+    }
+
+    private fun toldAt(chat: JSONObject?) = chat?.optLong("toldAt") ?: seenAt(null)
+
+    private fun hasNewLines(id: Long, chat: ChattedGame, player: Player) =
+        id !in watchedGames && unread(chat, player, toldAt(loadChats()[id])).isNotEmpty()
+
+    /** One notification for each game, with all that is unread. */
+    private fun tellChats(chats: Map<Long, ChattedGame>, inProgress: Set<Long>, player: Player, newTurns: Set<Long>) {
+        val known = loadChats()
+        known.keys.retainAll(inProgress)
+        val there = notifications.activeNotifications.filter { it.id == CHAT_NOTIFICATION }.map { it.tag }.toSet()
+        for ((id, chat) in chats) {
+            if (id in watchedGames) continue
+            val old = known[id]
+            val toldAt = toldAt(old)
+            val isThere = "$id" in there
+            // What was in a notification that the user swiped away is not shown again.
+            val seenAt = if (isThere) seenAt(old) else toldAt
+            val lines = unread(chat, player, seenAt)
+            val newest = lines.maxOfOrNull { it.at } ?: 0
+            val isTurn = id in newTurns || isThere && old?.optBoolean("isTurn") == true && chat.game.isTurnOf(player.id)
+            if (lines.isEmpty()) notifications.cancel("$id", CHAT_NOTIFICATION)
+            else if (isThere || newest > toldAt) showChat(chat.game, player, lines, isTurn, isNew = newest > toldAt)
+            known[id] = JSONObject().put("seenAt", seenAt).put("toldAt", maxOf(toldAt, newest)).put("isTurn", isTurn)
+        }
+        saveChats(known)
+    }
+
+    private fun showChat(game: OpenGame, player: Player, lines: List<ChatLine>, isTurn: Boolean, isNew: Boolean) {
+        val opponent = cleanText(game.opponentOf(player.id).name, SHOWN_LENGTH)
+        notify(
+            CHAT_NOTIFICATION, context.getString(if (isTurn) R.string.turn_and_chat else R.string.chat_from, opponent),
+            lines.takeLast(SHOWN_LINES).joinToString("\n") { cleanText(it.text, SHOWN_LENGTH) }, game.id, isNew,
+        )
     }
 
     /** Each challenge once. */
@@ -245,32 +367,39 @@ class TurnWatch(private val context: Context) {
 
     private fun askToSignIn() {
         // Not after signing out, which also turns this off.
-        if (!isOn) return
+        if (!isOn && !isChatOn) return
         schedule(isSignedIn = false)
-        notify(TURN_NOTIFICATION, context.getString(R.string.turns_stopped), context.getString(R.string.signed_out), 0, isNew = true)
+        val signedOut = context.getString(R.string.signed_out)
+        if (isOn) notify(TURN_NOTIFICATION, context.getString(R.string.turns_stopped), signedOut, 0, isNew = true)
+        else notify(TURN_NOTIFICATION, signedOut, null, 0, isNew = true)
     }
 
     private fun notify(id: Int, title: String, text: String?, gameId: Long, isNew: Boolean) {
-        createChannel()
+        createChannels()
+        val isChat = id == CHAT_NOTIFICATION
         // The games are there. To sign in again, or without it, this app.
-        val open = (if (Account(context).isSignedIn) openBaduk(context, gameId) else null) ?: openMain(context)
+        val open = (if (Account(context).isSignedIn) openBaduk(context, gameId, isChat) else null) ?: openMain(context)
         val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        val notification = Notification.Builder(context, CHANNEL)
-            .setSmallIcon(R.drawable.ic_turn)
-            .setContentTitle(title)
+        // With the same code all the chats would open the same game.
+        val code = if (isChat) -gameId.toInt() else id
+        fun builder() = Notification.Builder(context, if (isChat) CHAT_CHANNEL else CHANNEL).setSmallIcon(R.drawable.ic_turn).setContentTitle(title)
+        val notification = builder()
             .setContentText(text)
             .setStyle(Notification.BigTextStyle().bigText(text))
-            .setContentIntent(PendingIntent.getActivity(context, id, open, flags))
+            .setContentIntent(PendingIntent.getActivity(context, code, open, flags))
             .setAutoCancel(true)
             .setOnlyAlertOnce(!isNew)
-            .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .build()
-        notifications.notify(id, notification)
+        // What others write is not for whoever sees the locked phone.
+        if (isChat) notification.setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(builder().build())
+        else notification.setVisibility(Notification.VISIBILITY_PUBLIC)
+        notifications.notify(if (isChat) "$gameId" else null, id, notification.build())
     }
 
-    /** If it is already there only its name changes, with the language. */
-    private fun createChannel() = notifications.createNotificationChannel(
-        NotificationChannel(CHANNEL, context.getString(R.string.turns_and_challenges), NotificationManager.IMPORTANCE_DEFAULT),
+    /** If they are already there only their names change, with the language. */
+    private fun createChannels() = notifications.createNotificationChannels(
+        listOf(CHANNEL to R.string.turns_and_challenges, CHAT_CHANNEL to R.string.chat_messages).map { (id, name) ->
+            NotificationChannel(id, context.getString(name), NotificationManager.IMPORTANCE_DEFAULT)
+        },
     )
 }
 
@@ -285,10 +414,11 @@ fun findBaduk(context: Context): Baduk {
     return if ((info.metaData?.getInt("baduk.ogs.link") ?: 0) > 0) Baduk.READY else Baduk.OLD
 }
 
-/** What opens Baduk at a game, or at the page of OGS if it is 0; null when Baduk is not [Baduk.READY]. */
-fun openBaduk(context: Context, gameId: Long): Intent? =
+/** What opens Baduk at a game, or at its chat, or at the page of OGS if it is 0; null when Baduk is not [Baduk.READY]. */
+fun openBaduk(context: Context, gameId: Long, isChat: Boolean = false): Intent? =
     if (findBaduk(context) != Baduk.READY) null
     else context.packageManager.getLaunchIntentForPackage(BADUK)?.addFlags(BACK_TO_TOP)?.putExtra("ogsGameId", gameId)
+        ?.apply { if (isChat) putExtra("ogsChat", true) }
 
 /** With NEW_TASK alone an app that is already open would not receive the intent. */
 private const val BACK_TO_TOP = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP

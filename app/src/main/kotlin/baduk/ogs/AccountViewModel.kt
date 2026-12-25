@@ -38,16 +38,24 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
     var isWatchBlocked by mutableStateOf(false)
         private set
 
+    /** The same, for what the opponents write. */
+    var isWatchingChat by mutableStateOf(watch.isChatOn)
+        private set
+    var isChatBlocked by mutableStateOf(false)
+        private set
+
     /** Each time the app comes on screen. */
     fun resume() {
         // Baduk may have changed them.
         isSignedIn = account.isSignedIn
         isWatching = watch.isOn
+        isWatchingChat = watch.isChatOn
         if (!isSignedIn) player = null
         if (!isLoading && (account.hasAnswer || isSignedIn && player == null)) load()
         watch.schedule(isSignedIn)
         // Or, if the user refused it just now, still until it is allowed.
         isWatchBlocked = watch.isBlocked && (isWatching || isWatchBlocked)
+        isChatBlocked = watch.isChatBlocked && (isWatchingChat || isChatBlocked)
     }
 
     private fun load() {
@@ -84,7 +92,11 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
 
     fun signOut() {
         val revoke = account.signOut()
-        watchTurns(false)
+        watch.forget()
+        isWatching = false
+        isWatchBlocked = false
+        isWatchingChat = false
+        isChatBlocked = false
         isSignedIn = false
         player = null
         error = null
@@ -102,5 +114,12 @@ class AccountViewModel(application: Application) : AndroidViewModel(application)
         isWatchBlocked = isWanted && watch.isBlocked
         isWatching = isWanted && !isWatchBlocked
         if (isWatching) watch.turnOn() else watch.turnOff()
+    }
+
+    /** As [watchTurns]. */
+    fun watchChat(isWanted: Boolean) {
+        isChatBlocked = isWanted && watch.isChatBlocked
+        isWatchingChat = isWanted && !isChatBlocked
+        watch.turnChat(isWatchingChat)
     }
 }

@@ -60,6 +60,11 @@
     <string name="challenge_from">%1$s challenges you</string>
     <string name="challenges_count">Challenges received: %1$d</string>
     <string name="turns_and_challenges">Turns and challenges</string>
+    <string name="tell_chat">Tell me when my opponent writes</string>
+    <string name="tell_chat_details">For the chat of correspondence games, with the same check about every half hour.</string>
+    <string name="chat_from">%1$s wrote to you</string>
+    <string name="turn_and_chat">Your turn, and %1$s wrote to you</string>
+    <string name="chat_messages">Chat messages</string>
     <plurals name="import_games">
         <item quantity="one">Import %1$d game</item>
         <item quantity="other">Import %1$d games</item>

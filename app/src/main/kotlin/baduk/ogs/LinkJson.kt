@@ -77,14 +77,14 @@ fun connectionJson(state: LiveConnection.State, problem: OgsException?) = json(
     "error" to problem?.let(::json),
 )
 
-fun notificationsJson(watch: TurnWatch) = json("on" to watch.isOn, "permitted" to !watch.isBlocked)
+fun notificationsJson(watch: TurnWatch) = json("on" to watch.isOn, "permitted" to !watch.isBlocked, "chat" to watch.isChatOn)
 
 fun sgfJson(sgf: ByteArray, endedAt: Long) = json("sgf" to sgf.decodeToString(), "endedAt" to endedAt)
 
 fun acceptedJson(gameId: Long) = json("gameId" to gameId)
 
 /** The [drift] is how far the clock of the phone is ahead of that of the site. */
-fun gameJson(game: OpenGame, player: Player, drift: Long, isStale: Boolean, canCancel: Boolean, canUndo: Boolean): JSONObject {
+fun gameJson(game: OpenGame, player: Player, drift: Long, isStale: Boolean, canCancel: Boolean, canUndo: Boolean, canChat: Boolean): JSONObject {
     val now = System.currentTimeMillis() - drift
     // Baduk uses the clock that all the apps of a phone share, and that nobody can change.
     fun moment(ofSite: Long) = SystemClock.elapsedRealtime() + ofSite - now
@@ -112,12 +112,27 @@ fun gameJson(game: OpenGame, player: Player, drift: Long, isStale: Boolean, canC
         "score" to game.score?.let {
             json("black" to it.black, "white" to it.white, "blackPoints" to json(it.blackPoints), "whitePoints" to json(it.whitePoints))
         },
-        "canCancel" to canCancel, "canUndo" to canUndo,
+        "canCancel" to canCancel, "canUndo" to canUndo, "canChat" to canChat,
         "result" to game.result?.let { json("winner" to color(it.isBlackWinner), "outcome" to it.outcome) }, "isStale" to isStale,
     )
 }
 
 private fun json(side: Side) = json("main" to side.main, "periods" to side.periods, "period" to side.period, "stones" to side.stones)
+
+fun chatJson(game: OpenGame, news: ChatNews, player: Player) = json(
+    "gameId" to game.id, "isWhole" to news.isWhole,
+    "lines" to JSONArray(
+        news.lines.map { line ->
+            val isOwn = line.player.id == player.id
+            json(
+                "id" to line.id, "player" to json(line.player), "isOwn" to isOwn,
+                "isOpponent" to (!isOwn && game.isBlack(player.id) != null && game.isBlack(line.player.id) != null),
+                "text" to line.text, "at" to line.at, "moveNumber" to line.moveNumber, "kind" to line.kind,
+            )
+        },
+    ),
+    "removed" to JSONArray(news.removed),
+)
 
 /** What Baduk asks to do in a game. */
 fun actOf(json: JSONObject): Act {
@@ -133,6 +148,7 @@ fun actOf(json: JSONObject): Act {
         "setRemoved" -> Act.SetRemoved(points("stones"), json.getBoolean("removed"))
         "acceptRemoved" -> Act.AcceptRemoved(points("stones"))
         "rejectRemoved" -> Act.RejectRemoved
+        "chat" -> Act.Chat(json.getString("text"), if (json.isNull("moveNumber")) null else json.getInt("moveNumber"))
         else -> throw OgsException(Problem.MOVE_REFUSED, "Unknown kind: $kind")
     }
 }

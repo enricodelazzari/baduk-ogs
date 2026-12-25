@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import androidx.test.core.app.ApplicationProvider
 import baduk.ogs.FakeAccountSite.FakeChallenge
 import baduk.ogs.FakeAccountSite.FakeGame
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -28,6 +29,7 @@ import org.robolectric.annotation.Config
 class TurnWatchTest {
 
     private val site = FakeAccountSite()
+    private lateinit var live: FakeLive
     private val context: Application = ApplicationProvider.getApplicationContext()
     private val manager = context.getSystemService(NotificationManager::class.java)
     private val jobs = context.getSystemService(JobScheduler::class.java)
@@ -48,6 +50,7 @@ class TurnWatchTest {
     fun prepare() {
         for (name in listOf("account", "turns")) context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().clear().commit()
         watchedGames = emptySet()
+        live = FakeLive()
         site.signIn(context)
         watch.turnOn()
     }
@@ -354,5 +357,171 @@ class TurnWatchTest {
         watch.check { true }
         assertEquals(0, site.asked().count { "/games/1/" in it })
         assertNull(shown)
+    }
+
+    // The chat
+
+    private val chatNotifications get() = manager.activeNotifications.filter { it.id == CHAT_NOTIFICATION }
+    private fun chat(id: Long) = chatNotifications.singleOrNull { it.tag == "$id" }?.notification
+    private fun Notification.words() = extras.getString(Notification.EXTRA_TITLE) to extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+
+    /** Against Ada; with an even number of [moves] it is my turn. */
+    private fun chatted(id: Long, moves: Int = 1): FakeGame {
+        val places = Array(moves) { it to 5 }
+        live.games[id] = gameData(id, "correspondence", at = System.currentTimeMillis(), *places)
+        live.chats[id] = mutableListOf()
+        return game(id, "Ada", moves)
+    }
+
+    /** [seconds] from now, because the lines from before the switch are not told. */
+    private fun line(id: Long, text: Any, seconds: Long, by: Long = 8, channel: String = "main") {
+        live.chats.getValue(id) += chatLine("$id-$text", text, by, System.currentTimeMillis() / 1000 + seconds, channel)
+    }
+
+    private fun connections() = live.names().count { it == "authenticate" }
+
+    @Test
+    fun tellsEachLineOnce() {
+        installBaduk(context)
+        watch.turnOff()
+        chatted(1, moves = 2)
+        chatted(2)
+        line(1, "Old", -60)
+        assertEquals(0, connections())
+        watch.turnChat(true)
+        assertNotNull(jobs.getPendingJob(TURN_JOB))
+        // Of the turns nothing is asked.
+        assertEquals(0, check().count { "/games/1/" in it || "challenges" in it })
+        assertEquals(1, connections())
+        assertFalse(live.isOpen)
+        assertEquals(0, shadowOf(manager).size())
+
+        line(1, "Hi\u202e there", 10)
+        line(1, "Watching", 11, by = 9, channel = "spectator")
+        line(1, "Plan", 12, channel = "malkovich")
+        line(1, JSONObject("""{"type": "review", "review_id": 3}"""), 13)
+        line(2, "Good luck", 10)
+        check()
+        assertEquals("Ada wrote to you" to "Hi there", chat(1)!!.words())
+        assertEquals("Ada wrote to you" to "Good luck", chat(2)!!.words())
+        // Another line replaces it; the same ones are quiet.
+        line(1, "x".repeat(400), 20)
+        check()
+        assertEquals("Hi there\n" + "x".repeat(200) + "…", chat(1)!!.words().second)
+        assertEquals(0, chat(1)!!.flags and Notification.FLAG_ONLY_ALERT_ONCE)
+        assertTrue(chat(2)!!.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
+
+        // On the locked phone there is not what they wrote.
+        val shown = chat(1)!!
+        assertEquals(Notification.VISIBILITY_PRIVATE, shown.visibility)
+        assertEquals("Ada wrote to you" to null, shown.publicVersion.words())
+        assertEquals("chat", shown.channelId)
+        for (id in 1L..2) shadowOf(chat(id)!!.contentIntent).savedIntent.run {
+            assertEquals(id, getLongExtra("ogsGameId", -1))
+            assertTrue(getBooleanExtra("ogsChat", false))
+        }
+
+        // Swiped away, it does not come back with the next line.
+        manager.cancel("1", CHAT_NOTIFICATION)
+        check()
+        assertNull(chat(1))
+        line(1, "Bye", 30)
+        check()
+        assertEquals("Bye", chat(1)!!.words().second)
+        // Answered on the site.
+        line(1, "Thanks", 40, by = 7)
+        // The site took it away.
+        live.chats.getValue(2).clear()
+        check()
+        assertEquals(0, chatNotifications.size)
+        assertFalse(context.getSharedPreferences("turns", Context.MODE_PRIVATE).all.toString().contains("Bye"))
+    }
+
+    @Test
+    fun saysTheTurnAndTheLineTogether() {
+        watch.turnChat(true)
+        val game = chatted(1, moves = 2)
+        line(1, "Hi", 10)
+        // The socket has told the game too.
+        assertEquals(0, check().count { "/games/1/" in it })
+        assertEquals("Your turn, and Ada wrote to you" to "Hi", chat(1)!!.words())
+        assertEquals(1, shadowOf(manager).size())
+        check()
+        assertEquals("Your turn, and Ada wrote to you" to "Hi", chat(1)!!.words())
+        assertNull(shown)
+        // Played on the site.
+        game.moves += Point(3, 3)
+        live.games[1] = gameData(1, "correspondence", at = System.currentTimeMillis(), 0 to 5, 1 to 5, 3 to 3)
+        check()
+        assertEquals("Ada wrote to you" to "Hi", chat(1)!!.words())
+        assertNull(shown)
+    }
+
+    @Test
+    fun theChatOfAWatchedGameIsOfBaduk() {
+        watch.turnChat(true)
+        chatted(1)
+        line(1, "Hi", 10)
+        watchedGames = setOf(1)
+        check()
+        assertEquals(0, connections())
+        watchedGames = emptySet()
+        watch.seenChat(1, listOf(parseChatLine(live.chats.getValue(1).single())!!))
+        check()
+        assertNull(chat(1))
+        line(1, "Hello?", 20)
+        check()
+        assertEquals("Hello?", chat(1)!!.words().second)
+        watch.seenChat(1, emptyList())
+        assertNull(chat(1))
+        check()
+        assertNull(chat(1))
+        // A game that began later has no old lines.
+        chatted(3)
+        line(3, "Good game", 5)
+        check()
+        assertEquals("Good game", chat(3)!!.words().second)
+    }
+
+    @Test
+    fun withoutTheSocketTheTurnsAreStillTold() {
+        watch.turnChat(true)
+        chatted(1, moves = 2)
+        line(1, "Hi", 10)
+        live.isReachable = false
+        check()
+        assertEquals("Your turn against Ada" to null, shown)
+        assertEquals(1, live.urls.size)
+        assertEquals(0, chatNotifications.size)
+        // Offline not even the socket is tried.
+        site.surprises["GET /api/v1/players"] = { throw OgsException(Problem.NO_CONNECTION) }
+        check()
+        assertEquals(1, live.urls.size)
+        // The next time it is told.
+        site.surprises.clear()
+        live.isReachable = true
+        check()
+        assertEquals("Ada wrote to you" to "Hi", chat(1)!!.words())
+    }
+
+    @Test
+    fun forgetsTheChats() {
+        watch.turnChat(true)
+        chatted(1)
+        line(1, "Hi", 10)
+        check()
+        assertEquals(1, chatNotifications.size)
+        watch.turnOff()
+        assertTrue(watch.isChatOn && jobs.getPendingJob(TURN_JOB) != null)
+        watch.forget()
+        assertEquals(0, shadowOf(manager).size())
+        assertNull(jobs.getPendingJob(TURN_JOB))
+        assertTrue(context.getSharedPreferences("turns", Context.MODE_PRIVATE).all.isEmpty())
+
+        // Only this kind is blocked.
+        watch.turnChat(true)
+        manager.getNotificationChannel("chat").importance = NotificationManager.IMPORTANCE_NONE
+        assertTrue(watch.isChatBlocked && !watch.isBlocked)
+        assertEquals(emptyList<String>(), check())
     }
 }

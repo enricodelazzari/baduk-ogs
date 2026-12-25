@@ -59,6 +59,11 @@
     <string name="challenge_from">%1$sさんから対局の申し込みです</string>
     <string name="challenges_count">届いた対局の申し込み：%1$d件</string>
     <string name="turns_and_challenges">手番と対局の申し込み</string>
+    <string name="tell_chat">相手からのメッセージを通知</string>
+    <string name="tell_chat_details">通信対局のチャットが対象です。同じく約30分ごとに確認します。</string>
+    <string name="chat_from">%1$sさんからメッセージ</string>
+    <string name="turn_and_chat">あなたの番です。%1$sさんからメッセージもあります</string>
+    <string name="chat_messages">チャットのメッセージ</string>
     <plurals name="import_games">
         <item quantity="other">%1$d局を取り込む</item>
     </plurals>

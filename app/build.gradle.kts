@@ -21,8 +21,8 @@ android {
         applicationId = "io.github.enricodelazzari.baduk.ogs"
         minSdk = 26
         targetSdk = 36
-        versionCode = releaseCode?.toInt() ?: 4
-        versionName = releaseVersion ?: "0.4"
+        versionCode = releaseCode?.toInt() ?: 5
+        versionName = releaseVersion ?: "0.5"
         // It is public, not a secret; see README.md.
         val ogsClientId = providers.gradleProperty("ogsClientId").getOrElse("")
         buildConfigField("String", "OGS_CLIENT_ID", "\"$ogsClientId\"")

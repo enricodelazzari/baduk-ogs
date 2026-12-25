@@ -254,7 +254,7 @@ class Link(private val context: Context, private val tell: (event: String, JSONO
             "unwatchGame" -> unwatchGame(json.getLong("id"))
             "act" -> act(json.getLong("id"), actOf(json))
             "sgf" -> return sgf(json.getLong("id"))
-            "notifications" -> return notifications(if (json.isNull("on")) null else json.getBoolean("on"))
+            "notifications" -> return notifications(wish(json, "on"), wish(json, "chat"))
             else -> throw OgsException(Problem.BAD_ANSWER, "Unknown command: $command")
         }
         return JSONObject()
@@ -275,7 +275,7 @@ class Link(private val context: Context, private val tell: (event: String, JSONO
 
     private fun signOut() {
         val revoke = account.signOut()
-        watch.turnOff()
+        watch.forget()
         scope.launch(Dispatchers.IO) {
             try {
                 revoke()
@@ -285,9 +285,13 @@ class Link(private val context: Context, private val tell: (event: String, JSONO
         }
     }
 
-    private fun notifications(isWanted: Boolean?): JSONObject {
+    /** Null when nothing has to change. */
+    private fun wish(json: JSONObject, name: String) = if (json.isNull(name)) null else json.getBoolean(name)
+
+    private fun notifications(isWanted: Boolean?, isChatWanted: Boolean?): JSONObject {
+        if ((isWanted == true || isChatWanted == true) && !account.isSignedIn) throw OgsException(Problem.SIGNED_OUT)
+        if (isChatWanted != null) watch.turnChat(isChatWanted && !watch.isChatBlocked)
         if (isWanted == true && !watch.isBlocked) {
-            if (!account.isSignedIn) throw OgsException(Problem.SIGNED_OUT)
             watch.turnOn()
             overview?.let(::tellSeen)
         } else if (isWanted == false) {
@@ -492,7 +496,8 @@ class Link(private val context: Context, private val tell: (event: String, JSONO
             connection.retry()
             val old = games[id]
             if (old != null) return@live old.tell()
-            games[id] = LiveGame(id, user, account, connection, scope, Dispatchers.IO) { onGame(it, user) }.also(LiveGame::start)
+            games[id] = LiveGame(id, user, account, connection, scope, Dispatchers.IO, { game, news -> onChat(game, news, user) }) { onGame(it, user) }
+                .also(LiveGame::start)
             watchedGames = games.keys.toSet()
         }
     }
@@ -512,8 +517,14 @@ class Link(private val context: Context, private val tell: (event: String, JSONO
         val game = live.game ?: return
         val known = overview?.games?.find { it.id == game.id }
         if (known == null || known.moves.size != game.moves.size || known.phase != game.phase) isChanged = true
-        tell("game", gameJson(game, user, connection.drift, game.isLive && !live.isCurrent && game.result == null, live.canCancel, live.canUndo))
+        tell("game", gameJson(game, user, connection.drift, game.isLive && !live.isCurrent && game.result == null, live.canCancel, live.canUndo, live.canChat))
         if (!game.isLive && live.isPlayer) watch.seen(listOf(game), user, isAll = false)
+    }
+
+    private fun onChat(live: LiveGame, news: ChatNews, user: Player) {
+        val game = live.game ?: return
+        tell("chat", chatJson(game, news, user))
+        if (!game.isLive && live.isPlayer) watch.seenChat(game.id, news.lines)
     }
 
     /** The site tells these at every connection, and when they change. */

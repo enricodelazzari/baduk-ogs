@@ -59,6 +59,11 @@
     <string name="challenge_from">%1$s vous défie</string>
     <string name="challenges_count">Défis reçus : %1$d</string>
     <string name="turns_and_challenges">Tours et défis</string>
+    <string name="tell_chat">M\'avertir quand mon adversaire écrit</string>
+    <string name="tell_chat_details">Pour le chat des parties par correspondance, avec la même vérification environ toutes les demi-heures.</string>
+    <string name="chat_from">%1$s vous a écrit</string>
+    <string name="turn_and_chat">À vous de jouer, et %1$s vous a écrit</string>
+    <string name="chat_messages">Messages du chat</string>
     <plurals name="import_games">
         <item quantity="one">Importer %1$d partie</item>
         <item quantity="many">Importer %1$d de parties</item>

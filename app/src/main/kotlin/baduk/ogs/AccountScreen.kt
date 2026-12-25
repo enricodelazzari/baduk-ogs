@@ -62,7 +62,9 @@ fun AccountScreen(model: AccountViewModel, baduk: Baduk, onOpenBaduk: () -> Unit
         }
         HorizontalDivider()
         if (model.isSignedIn) {
-            WatchSwitch(model)
+            WatchSwitch(R.string.tell_me, R.string.tell_me_details, model.isWatching, model.isWatchBlocked, model::watchTurns)
+            HorizontalDivider()
+            WatchSwitch(R.string.tell_chat, R.string.tell_chat_details, model.isWatchingChat, model.isChatBlocked, model::watchChat)
             HorizontalDivider()
             OutlineButton(R.string.sign_out, Modifier.fillMaxWidth().padding(16.dp), onClick = model::signOut)
             HorizontalDivider()
@@ -86,18 +88,18 @@ private fun MainButton(text: String, isEnabled: Boolean = true, onClick: () -> U
     Button(onClick, Modifier.fillMaxWidth().heightIn(min = 56.dp), isEnabled) { Text(text) }
 
 @Composable
-private fun WatchSwitch(model: AccountViewModel) = Column {
+private fun WatchSwitch(title: Int, details: Int, isOn: Boolean, isBlocked: Boolean, onChange: (Boolean) -> Unit) = Column {
     val context = LocalContext.current
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { model.watchTurns(true) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { onChange(true) }
     Row(
         Modifier
             .fillMaxWidth()
-            .toggleable(model.isWatching, role = Role.Switch) { isWanted ->
+            .toggleable(isOn, role = Role.Switch) { isWanted ->
                 // Android asks the user only if they have not decided yet.
                 if (isWanted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     permission.launch(Manifest.permission.POST_NOTIFICATIONS)
                 } else {
-                    model.watchTurns(isWanted)
+                    onChange(isWanted)
                 }
             }
             .padding(16.dp, 14.dp),
@@ -105,16 +107,16 @@ private fun WatchSwitch(model: AccountViewModel) = Column {
         Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(stringResource(R.string.tell_me), style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(title), style = MaterialTheme.typography.titleMedium)
             Text(
-                stringResource(R.string.tell_me_details),
+                stringResource(details),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
-        Switch(model.isWatching, onCheckedChange = null)
+        Switch(isOn, onCheckedChange = null)
     }
-    if (model.isWatchBlocked) {
+    if (isBlocked) {
         Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp), Arrangement.spacedBy(10.dp)) {
             Text(stringResource(R.string.notifications_blocked))
             OutlineButton(R.string.open_settings, Modifier.fillMaxWidth()) {

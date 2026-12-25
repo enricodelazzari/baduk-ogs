@@ -247,7 +247,7 @@ private fun parseResult(data: JSONObject, black: Player, white: Player): GameRes
 }
 
 /** Some moments are in seconds. */
-private fun millis(moment: Long) = if (moment in 1 until 100_000_000_000) moment * 1000 else moment
+fun millis(moment: Long) = if (moment in 1 until 100_000_000_000) moment * 1000 else moment
 
 private fun parseClock(data: JSONObject, clock: JSONObject, control: JSONObject, isBlack: Boolean): GameClock {
     val system = control.text("system").ifEmpty { control.text("time_control") }

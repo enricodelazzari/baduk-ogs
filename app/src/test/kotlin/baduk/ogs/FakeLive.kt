@@ -26,6 +26,9 @@ class FakeLive(private val now: () -> Long = System::currentTimeMillis) {
     val games = mutableMapOf<Long, JSONObject>()
     var seeks = JSONArray()
 
+    /** What was written in each game, as [chatLine]. */
+    val chats = mutableMapOf<Long, MutableList<JSONObject>>()
+
     /** What to do instead of the usual answer, by name. */
     val surprises = mutableMapOf<String, (Sent) -> Unit>()
 
@@ -89,7 +92,16 @@ class FakeLive(private val now: () -> Long = System::currentTimeMillis) {
         when (request.name) {
             "authenticate" -> answer(request, JSONObject().put("id", if (data.getString("jwt") == "jwt-secret") userId else -5).put("username", "?"))
             "seek_graph/connect" -> event("seekgraph/global", seeks)
-            "game/connect" -> games[id]?.let { event("game/$id/gamedata", JSONObject("$it")) }
+            "game/connect" -> games[id]?.let { game ->
+                event("game/$id/gamedata", JSONObject("$game"))
+                if (!data.getBoolean("chat")) return
+                event("game/$id/reset-chats", null)
+                for (line in chats[id].orEmpty()) event("game/$id/chat", line)
+            }
+            "game/chat" -> {
+                write(id, chatLine("own-${sent.size}", data.getString("body"), by = 7, at = now() / 1000))
+                answer(request, JSONObject.NULL)
+            }
             "game/move" -> {
                 val point = pointsIn(data.getString("move")).firstOrNull()
                 play(id, point)
@@ -107,6 +119,12 @@ class FakeLive(private val now: () -> Long = System::currentTimeMillis) {
             "game/removed_stones/reject" -> event("game/$id/phase", "play")
             "automatch/cancel" -> event("automatch/cancel", JSONObject().put("uuid", data.getString("uuid")))
         }
+    }
+
+    /** Somebody writes. */
+    fun write(id: Long, line: JSONObject) {
+        chats.getOrPut(id) { mutableListOf() } += line
+        event("game/$id/chat", line)
     }
 
     /** Somebody plays: the clock comes before the move, as on the real site. */
@@ -141,6 +159,15 @@ fun gameData(id: Long, speed: String = "live", at: Long = 0, vararg moves: Pair<
       "black_time": {"thinking_time": 300, "periods": 5, "period_time": 30, "period_time_left": 30},
       "white_time": {"thinking_time": 300, "periods": 5, "period_time": 30, "period_time_left": 30}}}""",
 )
+
+/** A line of the chat as the socket tells it: player 7 is called Me, 8 is their opponent, the others watch. */
+fun chatLine(id: String, body: Any?, by: Long = 8, at: Long = 1_770_000_000, channel: String = "main"): JSONObject = JSONObject()
+    .put("channel", channel)
+    .put(
+        "line",
+        JSONObject().put("chat_id", id).put("body", body).put("date", at).put("move_number", 2).put("player_id", by).put("ranking", 20.4)
+            .put("username", when (by) { 7L -> "Me"; 8L -> "Ada"; else -> "Zoe" }).put("ui_class", ""),
+    )
 
 /** An open challenge as the socket tells it. */
 fun seek(id: Long, edit: JSONObject.() -> Unit = {}): JSONObject = JSONObject(

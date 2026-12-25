@@ -59,6 +59,11 @@
     <string name="challenge_from">%1$s向你发起挑战</string>
     <string name="challenges_count">收到的挑战：%1$d个</string>
     <string name="turns_and_challenges">轮次和挑战</string>
+    <string name="tell_chat">对手发来消息时通知我</string>
+    <string name="tell_chat_details">用于通信棋的聊天，同样大约每半小时检查一次。</string>
+    <string name="chat_from">%1$s 给你发了消息</string>
+    <string name="turn_and_chat">轮到你了，%1$s 还给你发了消息</string>
+    <string name="chat_messages">聊天消息</string>
     <plurals name="import_games">
         <item quantity="other">导入%1$d局</item>
     </plurals>

@@ -37,6 +37,9 @@ sealed class Act {
 
     /** The game goes on. */
     data object RejectRemoved : Act()
+
+    /** Writes in the chat; about the last move if there is no [number]. */
+    class Chat(val text: String, val number: Int?) : Act()
 }
 
 /**
@@ -50,10 +53,13 @@ class LiveGame(
     private val connection: LiveConnection,
     private val scope: CoroutineScope,
     private val io: CoroutineContext,
+    private val onChat: (LiveGame, ChatNews) -> Unit = { _, _ -> },
     private val onChange: (LiveGame) -> Unit,
 ) : LiveConnection.Listener {
 
     private var record: GameRecord? = null
+
+    private val chat = ChatLog(player)
 
     /** Null until the site has told it. */
     val game get() = record?.game
@@ -66,6 +72,7 @@ class LiveGame(
 
     /** Whether what needs the socket can be done. */
     private val isReady get() = isCurrent && isPlayer && !isGuest
+    val canChat get() = isReady
     val canCancel get() = isReady && game!!.isCancellable
     val canUndo get() = isReady && game!!.run { phase == PLAY && undo == null && !isTurnOf(player.id) && colors.lastOrNull() == isBlack(player.id) }
 
@@ -73,9 +80,14 @@ class LiveGame(
     private var telling: Job? = null
     private val acting = Mutex()
 
+    /** Apart, so that a move never waits for a line. */
+    private val chatting = Mutex()
+
     /** Goes up at every change, for who waits for one. */
     private val changes = MutableStateFlow(0)
     private var refusal: String? = null
+    private var chatRefusal: String? = null
+    private var isChanged = false
 
     fun start() {
         connection.add(this)
@@ -107,15 +119,31 @@ class LiveGame(
     fun tell() {
         telling?.cancel()
         telling = null
-        if (record != null && !isStopped) onChange(this)
+        isChanged = true
+        chat.repeat()
+        tellNews()
     }
 
-    private fun changed() {
+    private fun tellNews() {
+        telling?.cancel()
+        telling = null
+        val game = game ?: return
+        if (isStopped) return
+        if (isChanged) onChange(this)
+        isChanged = false
+        // Without the socket nothing is known of it.
+        if (isCurrent) chat.news(game)?.let { onChat(this, it) }
+    }
+
+    private fun changed(isGame: Boolean = true) {
+        isChanged = isChanged || isGame
         changes.value++
         if (telling?.isActive == true) return
         telling = scope.launch {
             delay(TOGETHER_MILLIS)
-            tell()
+            // Not to be cancelled by what it does.
+            telling = null
+            tellNews()
         }
     }
 
@@ -126,7 +154,7 @@ class LiveGame(
     override fun onState(state: LiveConnection.State) {
         if (connection.isConnected) {
             isCurrent = false
-            connection.send("game/connect", about().put("chat", false))
+            enter()
         } else if (isCurrent) {
             isCurrent = false
             changed()
@@ -143,6 +171,7 @@ class LiveGame(
         when {
             event == name -> return
             event == "gamedata" -> {
+                val oldPhase = game?.phase
                 record = try {
                     GameRecord(data as? JSONObject ?: return)
                 } catch (e: OgsException) {
@@ -150,14 +179,21 @@ class LiveGame(
                     changes.value++
                     return
                 }
+                // The lines come after it.
+                if (!isCurrent) chat.reset()
                 isCurrent = true
+                if (game?.phase != oldPhase) chat.repeat()
             }
             event == "error" -> {
-                refusal = data?.let(::errorText) ?: "?"
+                val error = data?.let(::errorText) ?: "?"
+                // It does not say of what.
+                if (acting.isLocked) refusal = error else chatRefusal = error
                 changes.value++
                 return
             }
-            !isCurrent || event !in Events -> return
+            !isCurrent -> return
+            chat.apply(event, data) -> return changed(isGame = false)
+            event !in Events -> return
             record?.apply(event, data) == false -> resync()
         }
         changed()
@@ -167,17 +203,24 @@ class LiveGame(
     private fun resync() {
         isCurrent = false
         connection.send("game/disconnect", about())
-        connection.send("game/connect", about().put("chat", false))
+        enter()
     }
+
+    private fun enter() = connection.send("game/connect", about().put("chat", true))
 
     // What the user does
 
     /** Ends when the site shows that it happened; otherwise throws an [OgsException]. */
-    suspend fun act(act: Act) = acting.withLock {
+    suspend fun act(act: Act) {
+        if (act is Act.Chat) chatting.withLock { write(act) } else acting.withLock { play(act) }
+    }
+
+    private suspend fun play(act: Act) {
         refusal = null
         val isOnlyRest = act is Act.Move && game?.isLive == false && !isCurrent && !waitFor(READY_MILLIS) { isCurrent || isGuest }
         if (isOnlyRest || isGuest && act is Act.Move && game?.isLive == false) playByRest(act) else playBySocket(act)
-        tell()
+        isChanged = true
+        tellNews()
     }
 
     private val isGuest get() = connection.state == LiveConnection.State.GUEST
@@ -185,11 +228,45 @@ class LiveGame(
     private suspend fun waitFor(millis: Long, isReady: () -> Boolean): Boolean =
         withTimeoutOrNull(millis) { changes.first { isStopped || isReady() } } != null && !isStopped
 
-    private suspend fun playBySocket(act: Act) {
+    /** Waits until the user can do something through the socket. */
+    private suspend fun ready(): OpenGame {
         val isConnected = waitFor(CONNECTION_MILLIS) { isCurrent || isGuest }
         if (isGuest) throw connection.problem ?: OgsException(Problem.LIVE_UNAVAILABLE)
-        val before = game
-        if (!isConnected || !isCurrent || before == null) throw OgsException(Problem.NO_CONNECTION, connection.problem?.details)
+        val game = game
+        if (!isConnected || !isCurrent || game == null) throw OgsException(Problem.NO_CONNECTION, connection.problem?.details)
+        return game
+    }
+
+    /** Sends the line once; it is written when it comes back from the site. */
+    private suspend fun write(act: Act.Chat) {
+        val text = cleanText(act.text, Int.MAX_VALUE)
+        if (text.isEmpty() || text.length > WRITTEN_LENGTH) throw OgsException(Problem.CHAT_REFUSED, "${text.length} characters")
+        val before = ready()
+        if (!isPlayer) throw OgsException(Problem.CHAT_REFUSED, "The user does not play in this game")
+        val old = chat.ids
+        fun isWritten() = isCurrent && chat.has { it.id !in old && it.player.id == player.id && it.text == text }
+
+        chatRefusal = null
+        val sentOn = connection.number
+        val line = about().put("type", "main").put("move_number", act.number ?: before.moves.size).put("body", text)
+        val isSent = connection.send("game/chat", line) { _, error ->
+            if (error != null) chatRefusal = error
+            changes.value++
+        }
+        if (!isSent) throw OgsException(Problem.NO_CONNECTION)
+        waitFor(ANSWER_MILLIS) { isWritten() || chatRefusal != null || connection.number != sentOn || !connection.isConnected }
+        if (!isWritten()) {
+            chatRefusal?.let { throw OgsException(Problem.CHAT_REFUSED, it) }
+            // Entering the game again tells all the lines, without disturbing the rest as a new connection would.
+            if (connection.number == sentOn && connection.isConnected && !isStopped) resync()
+            waitFor(RECONNECTION_MILLIS) { isCurrent }
+            if (!waitFor(LINES_MILLIS) { isWritten() }) throw OgsException(Problem.NO_ANSWER, connection.problem?.details)
+        }
+        tellNews()
+    }
+
+    private suspend fun playBySocket(act: Act) {
+        val before = ready()
         val isDone = check(act, before) ?: return
         fun isDoneNow() = isCurrent && isDone(game!!)
 
@@ -228,6 +305,7 @@ class LiveGame(
             is Act.SetRemoved -> { game -> game.phase != REMOVAL || act.stones.all { it in game.removed == act.isRemoved } }
             is Act.AcceptRemoved -> { game -> game.phase == FINISHED || game.acceptedBy.any { it.id == player.id } }
             Act.RejectRemoved -> { game -> game.phase == PLAY }
+            is Act.Chat -> error("Not a move")
         }
         val isPossible = when (act) {
             is Act.Move -> isDone(before) || before.isTurnOf(player.id) && act.number == count
@@ -239,6 +317,7 @@ class LiveGame(
             is Act.SetRemoved, Act.RejectRemoved -> before.phase == REMOVAL
             // Not something else than what the user saw.
             is Act.AcceptRemoved -> before.phase == REMOVAL && act.stones == before.removed
+            is Act.Chat -> false
         }
         if (!isPossible) refuse("Not possible now: ${before.phase}, move $count")
         return isDone.takeUnless { it(before) }
@@ -256,6 +335,7 @@ class LiveGame(
         is Act.SetRemoved -> "game/removed_stones/set"
         is Act.AcceptRemoved -> "game/removed_stones/accept"
         Act.RejectRemoved -> "game/removed_stones/reject"
+        is Act.Chat -> "game/chat"
     }
 
     private fun contentOf(act: Act, before: OpenGame): JSONObject = about().apply {
@@ -295,6 +375,9 @@ class LiveGame(
     private companion object {
         /** A game of correspondence can also be played in another way. */
         const val READY_MILLIS = 4_000L
+
+        /** The lines come just after the game. */
+        const val LINES_MILLIS = 2_000L
 
         val Events = setOf(
             "move", "clock", "phase", "removed_stones", "removed_stones_accepted", "undo_requested", "undo_accepted", "undo_canceled",
