@@ -1,7 +1,8 @@
 # Baduk OGS
 
-> [!WARNING]
-> This app is still in development and is not ready for use.
+> [!IMPORTANT]
+> This app is no longer needed: since version 0.107 [Baduk](https://github.com/enricodelazzari/baduk-client/releases/latest)
+> does all this by itself. Remove Baduk OGS, then sign in again from Baduk. There will be no new versions.
 
 The plugin that connects [Baduk](https://github.com/enricodelazzari/baduk-client) to
 [online-go.com](https://online-go.com) (OGS): to play there, and to import the finished games of a player.
